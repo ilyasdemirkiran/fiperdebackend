@@ -13,6 +13,8 @@ import {
   type TaskNote,
   type TaskStatus,
   taskStatusSchema,
+  type UpdateTaskDetailsInput,
+  updateTaskDetailsInputSchema,
   type UpdateTaskNoteInput,
   updateTaskNoteInputSchema,
 } from "@/types/schedule/schedule";
@@ -73,10 +75,23 @@ export class DayScheduleService {
     const validatedDate = localDateSchema.parse(date);
     const input = createTaskInputSchema.parse(rawInput);
 
-    // 1. TaskMeta must exist
-    const taskMeta = await this.taskMetaRepository.findById(companyId, input.taskMetaId);
-    if (!taskMeta) {
-      throw new AppError(404, "Seçilen görev tanımı (TaskMeta) bulunamadı", "TASK_META_NOT_FOUND");
+    // 1. Görev adı: serbest isim (meta) öncelikli; eski istemciler için taskMetaId desteklenir
+    let taskMetaObjectId: ObjectId | null = null;
+    let name = input.meta?.name;
+    let description = input.meta?.description;
+
+    if (input.taskMetaId) {
+      const taskMeta = await this.taskMetaRepository.findById(companyId, input.taskMetaId);
+      if (!taskMeta) {
+        throw new AppError(404, "Seçilen görev tanımı (TaskMeta) bulunamadı", "TASK_META_NOT_FOUND");
+      }
+      taskMetaObjectId = taskMeta._id ?? null;
+      name = name || taskMeta.name;
+      description = description || taskMeta.description;
+    }
+
+    if (!name) {
+      throw new AppError(400, "Görev adı zorunludur", "TASK_NAME_REQUIRED");
     }
 
     // 2. Check Customer if provided
@@ -97,10 +112,10 @@ export class DayScheduleService {
 
     const newTask: ScheduleTask = {
       id: taskId,
-      taskMetaId: taskMeta._id!,
+      taskMetaId: taskMetaObjectId,
       meta: {
-        name: taskMeta.name,
-        description: taskMeta.description,
+        name,
+        description,
       },
       status: input.status ?? "pending",
       order: nextOrder,
@@ -110,6 +125,40 @@ export class DayScheduleService {
     };
 
     return await this.repository.upsertTask(companyId, validatedDate, newTask, now);
+  }
+
+  async updateTaskDetails(
+    companyId: string,
+    taskId: string,
+    rawInput: UpdateTaskDetailsInput
+  ): Promise<DayScheduleDb> {
+    const input = updateTaskDetailsInputSchema.parse(rawInput);
+
+    const found = await this.repository.findByTaskId(companyId, taskId);
+    if (!found) {
+      throw new AppError(404, "Görev bulunamadı", "TASK_NOT_FOUND");
+    }
+
+    const now = Timestamp.now();
+    const updated = await this.repository.updateTaskInSchedule(
+      companyId,
+      found.schedule.date,
+      taskId,
+      {
+        meta: {
+          name: input.name,
+          description: input.description ?? found.task.meta?.description,
+        },
+        updatedAt: now,
+      },
+      now
+    );
+
+    if (!updated) {
+      throw new AppError(500, "Görev güncellenemedi", "TASK_UPDATE_FAILED");
+    }
+
+    return updated;
   }
 
   async updateTaskStatus(

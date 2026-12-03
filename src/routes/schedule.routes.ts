@@ -13,6 +13,7 @@ import {
   createTaskNoteInputSchema,
   listYearTasksQuerySchema,
   reorderDayTasksInputSchema,
+  updateTaskDetailsInputSchema,
   updateTaskMetaInputSchema,
   updateTaskNoteInputSchema,
   updateTaskStatusInputSchema,
@@ -105,7 +106,7 @@ scheduleRoutes.get("/days/:date", async (c) => {
   return c.json(successResponse(toResponse(daySchedule)));
 });
 
-// POST /api/schedules/days/:date/tasks - Add a new task to a specific date using taskMetaId
+// POST /api/schedules/days/:date/tasks - Add a new task to a specific date (free name via meta, or legacy taskMetaId)
 scheduleRoutes.post("/days/:date/tasks", async (c) => {
   const user = c.get("user");
   const date = c.req.param("date");
@@ -136,6 +137,18 @@ scheduleRoutes.get("/tasks/:taskId", async (c) => {
 
   const result = await getScheduleService().getTaskById(user.companyId!, taskId);
   return c.json(successResponse(toResponse(result)));
+});
+
+// PATCH /api/schedules/tasks/:taskId/details - Update task name / description
+scheduleRoutes.patch("/tasks/:taskId/details", async (c) => {
+  const user = c.get("user");
+  const taskId = c.req.param("taskId");
+  const body = await c.req.json();
+
+  const input = updateTaskDetailsInputSchema.parse(body);
+  const updatedSchedule = await getScheduleService().updateTaskDetails(user.companyId!, taskId, input);
+
+  return c.json(successResponse(toResponse(updatedSchedule)));
 });
 
 // PATCH /api/schedules/tasks/:taskId/status - Update task status

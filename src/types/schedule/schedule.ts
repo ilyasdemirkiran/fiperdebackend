@@ -55,7 +55,8 @@ export type UpdateTaskNoteInput = z.infer<typeof updateTaskNoteInputSchema>;
 // Schedule Task Item
 export const scheduleTaskSchema = z.object({
   id: z.string().min(1),
-  taskMetaId: z.custom<ObjectId>(),
+  // Eski kayıtlar görev tanımına (TaskMeta) bağlıydı; yeni görevler serbest isimle oluşturulur.
+  taskMetaId: z.custom<ObjectId>().optional().nullable(),
   meta: z.object({
     name: z.string(),
     description: z.string().optional(),
@@ -81,12 +82,27 @@ export type DaySchedule = z.infer<typeof dayScheduleSchema>;
 export type DayScheduleDb = DaySchedule;
 
 // DTO Schemas
-export const createTaskInputSchema = z.object({
-  taskMetaId: z.string().min(1, "Task meta seçilmelidir"),
-  status: taskStatusSchema.optional().default("pending"),
-  customerId: z.string().optional().nullable(),
+export const taskDetailsSchema = z.object({
+  name: z.string().trim().min(1, "Görev adı zorunludur").max(200, "Görev adı en fazla 200 karakter olabilir"),
+  description: z.string().trim().max(1000, "Açıklama en fazla 1000 karakter olabilir").optional(),
 });
+
+// Yeni görev: serbest isim (meta.name) ile ya da geriye dönük uyumluluk için taskMetaId ile oluşturulur.
+export const createTaskInputSchema = z
+  .object({
+    taskMetaId: z.string().min(1).optional().nullable(),
+    meta: taskDetailsSchema.optional(),
+    status: taskStatusSchema.optional().default("pending"),
+    customerId: z.string().optional().nullable(),
+  })
+  .refine((data) => !!data.taskMetaId || !!data.meta?.name, {
+    message: "Görev adı zorunludur",
+    path: ["meta", "name"],
+  });
 export type CreateTaskInput = z.infer<typeof createTaskInputSchema>;
+
+export const updateTaskDetailsInputSchema = taskDetailsSchema;
+export type UpdateTaskDetailsInput = z.infer<typeof updateTaskDetailsInputSchema>;
 
 export const updateTaskStatusInputSchema = z.object({
   status: taskStatusSchema,

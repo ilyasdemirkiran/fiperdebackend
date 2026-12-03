@@ -158,6 +158,60 @@ describe("DayScheduleService", () => {
     });
   });
 
+  describe("addTaskToDate (free name)", () => {
+    it("should create task with free name without taskMetaId", async () => {
+      (mockScheduleRepo.findByDate as any).mockResolvedValue(null);
+      (mockScheduleRepo.upsertTask as any).mockImplementation((_c: any, _d: any, task: any) => ({
+        date: validDate,
+        tasks: [task],
+      }));
+
+      await service.addTaskToDate(companyId, validDate, {
+        meta: { name: "  Montaj  ", description: "Salon perdesi" },
+        status: "pending",
+      });
+
+      const calledTask = (mockScheduleRepo.upsertTask as any).mock.calls.at(-1)[2];
+      expect(calledTask.meta.name).toBe("Montaj");
+      expect(calledTask.meta.description).toBe("Salon perdesi");
+      expect(calledTask.taskMetaId).toBeNull();
+      expect(calledTask.order).toBe(0);
+    });
+
+    it("should reject when neither name nor taskMetaId is given", async () => {
+      expect(
+        service.addTaskToDate(companyId, validDate, { status: "pending" } as any)
+      ).rejects.toThrow();
+    });
+  });
+
+  describe("updateTaskDetails", () => {
+    it("should throw 404 if task not found", async () => {
+      (mockScheduleRepo.findByTaskId as any).mockResolvedValue(null);
+
+      expect(service.updateTaskDetails(companyId, taskId, { name: "Yeni" })).rejects.toThrow(
+        new AppError(404, "Görev bulunamadı", "TASK_NOT_FOUND")
+      );
+    });
+
+    it("should update name and keep description when not provided", async () => {
+      (mockScheduleRepo.findByTaskId as any).mockResolvedValue({
+        schedule: { date: validDate },
+        task: { id: taskId, meta: { name: "Eski", description: "Açıklama" } },
+      });
+      (mockScheduleRepo.updateTaskInSchedule as any).mockResolvedValue({ date: validDate, tasks: [] });
+
+      await service.updateTaskDetails(companyId, taskId, { name: "Yeni ad" });
+
+      const updates = (mockScheduleRepo.updateTaskInSchedule as any).mock.calls.at(-1)[3];
+      expect(updates.meta).toEqual({ name: "Yeni ad", description: "Açıklama" });
+    });
+
+    it("should reject empty name", async () => {
+      expect(service.updateTaskDetails(companyId, taskId, { name: "   " })).rejects.toThrow();
+    });
+  });
+
   describe("updateTaskStatus", () => {
     it("should throw 404 if task not found", async () => {
       (mockScheduleRepo.findByTaskId as any).mockResolvedValue(null);
