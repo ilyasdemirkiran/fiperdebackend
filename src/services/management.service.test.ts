@@ -41,6 +41,7 @@ describe("ManagementService", () => {
       setUserCompanyId: mock(),
       findAllVendors: mock(),
       findProductsByVendorId: mock(),
+      findDailyActivity: mock(),
     };
 
     mockCompanyRepo = {
@@ -150,6 +151,39 @@ describe("ManagementService", () => {
     it("should set user company id", async () => {
       await service.setUserCompanyId(userId, companyId);
       expect(mockManagementRepo.setUserCompanyId).toHaveBeenCalledWith(userId, companyId);
+    });
+  });
+
+  describe("getCompanyDetail", () => {
+    it("returns daily activity quotes with server-computed totals", async () => {
+      (mockManagementRepo.findCompanyById as any).mockResolvedValue({ _id: new ObjectId(companyId), name: "Test", userIds: [] });
+      (mockManagementRepo.findUsersByIds as any).mockResolvedValue([]);
+      (mockSubscriptionRepo.findByCompanyId as any).mockResolvedValue(null);
+      (mockCompanyNoteRepo.findByCompanyId as any).mockResolvedValue([]);
+      (mockManagementRepo.findDailyActivity as any).mockResolvedValue({
+        date: "2026-12-03",
+        customers: [], customerImages: [], sales: [], customerNotes: [], daySchedules: [], pageVisits: [],
+        quotes: [
+          {
+            quoteNumber: "QT-1",
+            discountPercent: 10,
+            // Eski kayıt: KDV indirimden önce, totalWithVat indirimsiz
+            total: 1500, totalVat: 200, totalWithVat: 1700, totalAfterDiscount: 1350,
+            rooms: [{ id: "r", name: "Salon", total: 1500, items: [
+              { id: "a", totalPrice: 1000, vatRate: 20 },
+              { id: "b", totalPrice: 500 },
+            ] }],
+          },
+        ],
+      });
+
+      const detail = await service.getCompanyDetail(companyId, "2026-12-03");
+      const q = detail.dailyActivity.quotes[0] as any;
+
+      expect(q.discountAmount).toBe(150);
+      expect(q.totalAfterDiscount).toBe(1350);
+      expect(q.totalVat).toBe(180);
+      expect(q.totalWithVat).toBe(1530);
     });
   });
 

@@ -20,6 +20,7 @@ import { logger } from "@/utils/logger";
 import { Timestamp } from "firebase-admin/firestore";
 import { ObjectId } from "mongodb";
 import { format } from "date-fns";
+import { computeQuoteSummary } from "@/services/quote-summary";
 
 export class ManagementService {
   private repository: ManagementRepository;
@@ -586,7 +587,11 @@ export class ManagementService {
       users,
       subscription,
       companyNotes,
-      dailyActivity,
+      dailyActivity: {
+        ...dailyActivity,
+        // Teklif toplamları teklif ekranlarıyla aynı kuralla (computeQuoteSummary) döner
+        quotes: dailyActivity.quotes.map((q) => ({ ...q, ...computeQuoteSummary(q.rooms, q.discountPercent) })),
+      },
     };
   }
 
