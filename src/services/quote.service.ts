@@ -17,6 +17,7 @@ import { ObjectId } from "mongodb";
 import type { Currency } from "@/types/currency";
 import { QuoteItemLabelRepository } from "@/repositories/quote-item-label.repository";
 import { getClient } from "@/config/database";
+import { computeQuoteSummary } from "@/services/quote-summary";
 
 export class QuoteService {
   private repository: QuoteRepository;
@@ -58,7 +59,16 @@ export class QuoteService {
     if (!quote) {
       throw new AppError(404, "Quote not found", "QUOTE_NOT_FOUND");
     }
-    return quote;
+    return this.withSummary(quote);
+  }
+
+  /**
+   * Okunan teklifin toplamlarını her zaman güncel kuralla döndürür; eski kayıtlarda
+   * (KDV'nin indirimden önce hesaplandığı ya da discountAmount'un olmadığı) da
+   * istemci tutarlı sayılar görür.
+   */
+  private withSummary(quote: Quote): Quote {
+    return { ...quote, ...computeQuoteSummary(quote.rooms, quote.discountPercent) };
   }
 
   async updateQuoteCustomer(
@@ -618,7 +628,8 @@ export class QuoteService {
 
   async listQuotes(companyId: string, userId: string, role: string): Promise<Quote[]> {
     const isAdmin = role === "admin" || role === "sudo";
-    return await this.repository.findAll(companyId, isAdmin ? {} : { creatorId: userId });
+    const quotes = await this.repository.findAll(companyId, isAdmin ? {} : { creatorId: userId });
+    return quotes.map((q) => this.withSummary(q));
   }
 
   private async recalculateQuoteTotal(companyId: string, id: string): Promise<Quote> {
@@ -626,9 +637,6 @@ export class QuoteService {
     if (!quote) {
       return null as any;
     }
-
-    let grandTotal = 0;
-    let grandTotalVat = 0;
 
     for (const room of quote.rooms) {
       let roomTotal = 0;
@@ -655,19 +663,11 @@ export class QuoteService {
       room.total = Math.round(roomTotal * 100) / 100;
       room.totalVat = Math.round(roomVat * 100) / 100;
       room.totalWithVat = Math.round((roomTotal + roomVat) * 100) / 100;
-      grandTotal += roomTotal;
-      grandTotalVat += roomVat;
     }
-
-    const discountPercent = quote.discountPercent || 0;
-    const totalAfterDiscount = Math.round((grandTotal * (1 - discountPercent / 100)) * 100) / 100;
 
     const updated = await this.repository.update(companyId, id, {
       rooms: quote.rooms,
-      total: Math.round(grandTotal * 100) / 100,
-      totalVat: Math.round(grandTotalVat * 100) / 100,
-      totalWithVat: Math.round((grandTotal + grandTotalVat) * 100) / 100,
-      totalAfterDiscount,
+      ...computeQuoteSummary(quote.rooms, quote.discountPercent),
     });
 
     return updated!;
@@ -698,12 +698,10 @@ export class QuoteService {
           throw new AppError(400, "Cannot apply discount to a quote with zero total.", "ZERO_TOTAL");
         }
 
-        const totalAfterDiscount = quote.total * (1 - discountPercent / 100);
-
         result = await this.repository.update(
           companyId,
           id,
-          { discountPercent, totalAfterDiscount },
+          { discountPercent, ...computeQuoteSummary(quote.rooms, discountPercent) },
           session
         );
       });

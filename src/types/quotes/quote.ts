@@ -65,11 +65,13 @@ export const quoteSchema = z.object({
   conversions: quoteConversionSchema,
   rooms: z.array(quoteRoomSchema).default([]),
   status: quoteStatusSchema.default("draft"),
-  total: z.number().default(0),
-  totalVat: z.number().default(0).optional(),
-  totalWithVat: z.number().default(0).optional(),
+  // Toplamlar computeQuoteSummary (services/quote-summary.ts) ile hesaplanır.
+  total: z.number().default(0), // KDV hariç ara toplam (satır indirimleri düşülmüş)
+  totalVat: z.number().default(0).optional(), // Teklif indirimi sonrası KDV
+  totalWithVat: z.number().default(0).optional(), // Ödenecek genel toplam = totalAfterDiscount + totalVat
   discountPercent: z.number().min(0).max(100).default(0),
-  totalAfterDiscount: z.number().default(0),
+  discountAmount: z.number().default(0).optional(), // Teklif geneli indirim tutarı
+  totalAfterDiscount: z.number().default(0), // KDV hariç, teklif indirimi düşülmüş
   createdAt: timestampSchema.default(Timestamp.now()),
   updatedAt: timestampSchema.optional(),
 });
