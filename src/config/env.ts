@@ -6,7 +6,10 @@ const envSchema = z.object({
   MONGODB_URI: z.string(),
   MONGO_ROOT_USERNAME: z.string().optional(),
   MONGO_ROOT_PASSWORD: z.string().optional(),
-  FIREBASE_SERVICE_ACCOUNT_PATH: z.string(),
+  // Yalnızca eski Firebase oturumlarını JWT'ye taşımak için (legacy exchange). Boşsa taşıma kapalı.
+  FIREBASE_SERVICE_ACCOUNT_PATH: z.string().optional(),
+  JWT_SECRET: z.string().min(32, "JWT_SECRET en az 32 karakter olmalı"),
+  JWT_EXPIRES_IN_DAYS: z.string().default("90").transform(Number),
   DB_NAME: z.string().default("fiperde"),
   PAYTR_MERCHANT_ID: z.string().min(1),
   PAYTR_MERCHANT_KEY: z.string().min(1),

@@ -2,62 +2,96 @@ import {Hono} from "hono";
 import {AuthService} from "@/services/auth.service";
 import {successResponse} from "@/utils/response";
 import {z} from "zod";
-import {phoneNumberSchema} from "@/types/phone_number";
 import type {Env} from "@/types/hono";
 import {authMiddleware} from "@/middleware/auth";
+import {PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH} from "@/utils/password";
 
 export const authRoutes = new Hono<Env>();
 const authService = new AuthService();
 
+const passwordSchema = z
+  .string()
+  .min(PASSWORD_MIN_LENGTH, `Şifre en az ${PASSWORD_MIN_LENGTH} karakter olmalıdır`)
+  .max(PASSWORD_MAX_LENGTH);
+const phoneInputSchema = z.string().min(7).max(25);
+const nameSchema = z.string().trim().min(2, "İsim en az 2 karakter olmalıdır").max(60);
+
+// POST /api/auth/register-check — numara kayıtlı mı, bekleyen davet var mı
+authRoutes.post("/register-check", async (c) => {
+  const {phoneNumber} = z.object({phoneNumber: phoneInputSchema}).parse(await c.req.json());
+  return c.json(successResponse(await authService.registerCheck(phoneNumber)));
+});
+
 const registerSchema = z.object({
-  token: z.string().min(1, "Token zorunludur"),
-  name: z.string().min(2, "İsim en az 2 karakter olmalıdır"),
-  surname: z.string().min(2, "Soyisim en az 2 karakter olmalıdır"),
+  phoneNumber: phoneInputSchema,
+  name: nameSchema,
+  surname: nameSchema,
+  password: passwordSchema,
+  companyName: z.string().trim().max(120).optional(),
 });
 
+// POST /api/auth/register → { token, user }
 authRoutes.post("/register", async (c) => {
-  const body = await c.req.json();
-  const {token, name, surname} = registerSchema.parse(body);
-
-  const user = await authService.registerUser(token, {name, surname});
-
-  return c.json(successResponse(user), 201);
+  const body = registerSchema.parse(await c.req.json());
+  return c.json(successResponse(await authService.register(body)), 201);
 });
 
-const isRegisteredSchema = z.object({
-  phone: phoneNumberSchema,
+const loginSchema = z.object({
+  phoneNumber: phoneInputSchema,
+  password: z.string().min(1).max(PASSWORD_MAX_LENGTH),
 });
 
-authRoutes.post("/is-registered", async (c) => {
-  const body = await c.req.json();
-  const {phone} = isRegisteredSchema.parse(body);
-
-  const result = await authService.isNumberRegistered(phone);
-
-  return c.json(successResponse(result));
+// POST /api/auth/login → { token, user }
+authRoutes.post("/login", async (c) => {
+  const {phoneNumber, password} = loginSchema.parse(await c.req.json());
+  return c.json(successResponse(await authService.login(phoneNumber, password)));
 });
 
-authRoutes.get("/users/:id", async (c) => {
-  const userId = c.req.param("id");
+// POST /api/auth/legacy/exchange — cihazda kalan eski Firebase oturumunu JWT'ye çevirir
+authRoutes.post("/legacy/exchange", async (c) => {
+  const {firebaseToken} = z.object({firebaseToken: z.string().min(1)}).parse(await c.req.json());
+  return c.json(successResponse(await authService.exchangeLegacyFirebaseToken(firebaseToken)));
+});
 
-  const user = await authService.getUserById(userId);
+const resetSchema = z.object({
+  phoneNumber: phoneInputSchema,
+  code: z.string().regex(/^\d{6}$/, "Kod 6 haneli olmalıdır"),
+  newPassword: passwordSchema,
+});
 
-  return c.json(successResponse(user));
+// POST /api/auth/password/reset — yönetimden alınan tek kullanımlık kodla şifre belirleme
+authRoutes.post("/password/reset", async (c) => {
+  const body = resetSchema.parse(await c.req.json());
+  return c.json(successResponse(await authService.resetPasswordWithCode(body)));
+});
+
+// GET /api/auth/me
+authRoutes.get("/me", authMiddleware, async (c) => {
+  const user = c.get("user");
+  return c.json(successResponse(await authService.getMe(user._id)));
+});
+
+const changePasswordSchema = z.object({
+  currentPassword: z.string().max(PASSWORD_MAX_LENGTH).optional(),
+  newPassword: passwordSchema,
+});
+
+// PUT /api/auth/me/password → { token, user } (yeni token; diğer cihazlardaki oturumlar düşer)
+authRoutes.put("/me/password", authMiddleware, async (c) => {
+  const user = c.get("user");
+  const body = changePasswordSchema.parse(await c.req.json());
+  return c.json(successResponse(await authService.changePassword(user._id, body)));
 });
 
 const updateProfileSchema = z.object({
-  name: z.string().min(2, "İsim en az 2 karakter olmalıdır"),
-  surname: z.string().min(2, "Soyisim en az 2 karakter olmalıdır"),
+  name: nameSchema,
+  surname: nameSchema,
 });
 
 authRoutes.put("/me", authMiddleware, async (c) => {
   const user = c.get("user");
-  const body = await c.req.json();
-  const {name, surname} = updateProfileSchema.parse(body);
-
-  const updated = await authService.updateProfile(user._id!, {name, surname});
-
-  return c.json(successResponse(updated));
+  const {name, surname} = updateProfileSchema.parse(await c.req.json());
+  return c.json(successResponse(await authService.updateProfile(user._id!, {name, surname})));
 });
 
 // DELETE /api/auth/me - Delete account

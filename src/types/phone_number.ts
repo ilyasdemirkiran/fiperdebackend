@@ -51,3 +51,22 @@ export function getPhoneNumberCountry(phone: string): CountryCode | null {
 
   return null;
 }
+
+/**
+ * Kullanıcı girdisini E.164'e çevirir: "0532 123 45 67", "532 123 4567", "+90 532..." → "+905321234567".
+ * Başında ülke kodu yoksa +90 varsayılır. Geçersizse null.
+ */
+export function normalizePhoneNumber(phone: string): string | null {
+  if (isEmpty(phone)) {
+    return null;
+  }
+
+  const compact = phone.trim().replace(/[\s()\-.]/g, "");
+
+  try {
+    const parsed = parsePhoneNumberWithError(getPhoneWithDefaultCountry(compact));
+    return parsed.isValid() ? parsed.number : null;
+  } catch {
+    return null;
+  }
+}

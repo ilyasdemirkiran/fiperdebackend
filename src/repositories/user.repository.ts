@@ -37,6 +37,25 @@ export class UserRepository {
     }
   }
 
+  /** Aynı numarayla birden fazla kayıt (eski veri) olabilir; hepsini döndürür. */
+  async findAllByPhoneNumber(phoneNumber: string): Promise<FIUser[]> {
+    try {
+      return await this.getCollection().find({phoneNumber} as any).toArray();
+    } catch (error) {
+      logger.error("Failed to find users by phone number", error);
+      throw error;
+    }
+  }
+
+  /** Telefon numarası tekil. Eski veride çakışma varsa index oluşmaz, uyarı loglanır. */
+  async ensureIndexes(): Promise<void> {
+    try {
+      await this.getCollection().createIndex({phoneNumber: 1}, {unique: true, name: "phoneNumber_unique"});
+    } catch (error) {
+      logger.error("⚠️ users.phoneNumber unique index could not be created (duplicate phone numbers?)", error);
+    }
+  }
+
   async findByCompanyId(companyId: string): Promise<FIUser[]> {
     try {
       const users = await this.getCollection().find({companyId} as any).toArray();

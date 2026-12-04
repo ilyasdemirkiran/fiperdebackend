@@ -10,11 +10,13 @@ import type {VendorDocument} from "@/types/vendor/vendor_document";
 import type {VendorPermission} from "@/types/vendor/vendor_permission";
 import type {VendorPriceRate} from "@/types/vendor/vendor_price_rate";
 import type {CompanyNoteDb} from "@/types/company/company_note";
+import type {UserCredentials} from "@/types/user/user_credentials";
 
 export const CORE_COLLECTIONS = {
   companies: "companies",
   companyInvites: "company_invites",
   users: "users",
+  userCredentials: "user_credentials",
   subscriptions: "subscriptions",
   companyNotes: "company_notes",
 
@@ -37,6 +39,10 @@ export function getCompanyInvitesCollection(): Collection<CompanyInvite> {
 
 export function getUsersCollection(): Collection<FIUser> {
   return getCoreDatabase().collection<FIUser>(CORE_COLLECTIONS.users);
+}
+
+export function getUserCredentialsCollection(): Collection<UserCredentials> {
+  return getCoreDatabase().collection<UserCredentials>(CORE_COLLECTIONS.userCredentials);
 }
 
 export function getSubscriptionCollection(): Collection<Subscription> {

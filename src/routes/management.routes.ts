@@ -1,6 +1,7 @@
 import {Hono} from "hono";
 import type {Env} from "@/types/hono";
 import {ManagementService} from "@/services/management.service";
+import {AuthService} from "@/services/auth.service";
 import {VendorService} from "@/services/vendor.service";
 import {successResponse} from "@/utils/response";
 import {toResponse, toResponseArray} from "@/utils/response-transformer";
@@ -11,6 +12,7 @@ import {localDateRegex} from "@/types/schedule/schedule";
 import {presenceService} from "@/services/presence.service";
 
 export const managementRoutes = new Hono<Env>();
+const authService = new AuthService();
 
 // Apply auth middleware
 managementRoutes.use("*", authMiddleware);
@@ -96,6 +98,15 @@ managementRoutes.put("/users/:userId/company", async (c) => {
 
   await getManagementService().setUserCompanyId(userId, companyId);
   return c.json(successResponse({message: "User company updated"}));
+});
+
+// POST /management/users/:userId/password-reset-code - Tek kullanımlık şifre belirleme kodu üret (sudo only)
+// Kod kullanıcıya elle (telefon/WhatsApp) iletilir; kullanıcı giriş ekranında "Kodum var" ile şifre belirler.
+managementRoutes.post("/users/:userId/password-reset-code", async (c) => {
+  const sudo = c.get("user");
+  const userId = c.req.param("userId");
+  const result = await authService.createPasswordResetCode(sudo._id, userId);
+  return c.json(successResponse(result));
 });
 
 // DELETE /management/companies/:id - Delete company permanently (sudo only)

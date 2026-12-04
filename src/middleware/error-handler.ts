@@ -36,7 +36,7 @@ export const errorHandler: ErrorHandler = (error, c) => {
   // Custom application errors
   if (error instanceof AppError) {
     logger.warn("Application error", {code: error.code, message: error.message});
-    const status = error.statusCode as 400 | 401 | 403 | 404 | 500;
+    const status = error.statusCode as 400 | 401 | 403 | 404 | 409 | 429 | 500;
     c.status(status);
     return c.json(
       {
@@ -44,6 +44,8 @@ export const errorHandler: ErrorHandler = (error, c) => {
         error: {
           message: error.message,
           code: error.statusCode,
+          // Makine tarafından okunacak hata nedeni (ör. PASSWORD_NOT_SET); `code` geriye uyumluluk için sayısal kalır
+          reason: error.code,
           details: error.details,
         },
       },

@@ -3,6 +3,7 @@ import { cors } from "hono/cors";
 import { env } from "@/config/env";
 import { connectDatabase } from "@/config/database";
 import { initializeFirebase } from "@/config/firebase";
+import { UserRepository } from "@/repositories/user.repository";
 import { customerRoutes } from "@/routes/customer.routes";
 import { labelRoutes } from "@/routes/customer-image-label.routes";
 import { customerImageRoutes } from "@/routes/customer-image.routes";
@@ -122,11 +123,12 @@ async function initialize() {
   try {
     logger.info("🚀 Starting Fiperde Backend...");
 
-    // Initialize Firebase Admin SDK
+    // Firebase Admin: yalnızca eski oturumları JWT'ye taşımak için (yapılandırılmamışsa atlanır)
     initializeFirebase();
 
     // Connect to MongoDB
     await connectDatabase();
+    await new UserRepository().ensureIndexes();
 
     logger.info(`✅ Server ready on port ${env.PORT}`);
   } catch (error) {

@@ -1,366 +1,315 @@
-import { describe, expect, it, mock, beforeEach, afterEach, spyOn } from "bun:test";
-import { AuthService } from "./auth.service";
-import { AppError } from "@/middleware/error-handler";
-import type { UserRepository } from "@/repositories/user.repository";
-import type { FIUser } from "@/types/user/fi_user";
-import { Timestamp } from "firebase-admin/firestore";
+import {afterEach, beforeEach, describe, expect, it, mock, spyOn} from "bun:test";
+import {AuthService, resetLoginThrottle} from "./auth.service";
+import type {UserRepository} from "@/repositories/user.repository";
+import type {UserCredentialsRepository} from "@/repositories/user-credentials.repository";
+import type {CompanyInviteRepository} from "@/repositories/company-invite.repository";
+import type {FIUser} from "@/types/user/fi_user";
+import type {UserCredentials} from "@/types/user/user_credentials";
+import {Timestamp} from "firebase-admin/firestore";
 import * as firebaseConfig from "@/config/firebase";
-import * as firebaseAdminAuth from "firebase-admin/auth";
-import { CompanyRepository } from "@/repositories/company.repository";
-import { CompanyService } from "./company.service";
-import { logger } from "@/utils/logger";
+import {CompanyRepository} from "@/repositories/company.repository";
+import {CompanyService} from "./company.service";
+import {logger} from "@/utils/logger";
+import {verifyAuthToken} from "@/utils/jwt";
+import {hashSecret} from "@/utils/password";
 
-describe("AuthService Unit Tests", () => {
-  let authService: AuthService;
-  let mockUserRepo: Partial<UserRepository>;
-  let verifyFirebaseTokenSpy: any;
-  let getAuthSpy: any;
-  let mockDeleteUser: any;
-  let companyRepoFindByIdSpy: any;
-  let companyRepoRemoveUserSpy: any;
-  let companyServiceDeleteCompanySpy: any;
+const makeUser = (over: Partial<FIUser> = {}): FIUser => ({
+  _id: "user-1",
+  phoneNumber: "+905551112233",
+  name: "Ahmet",
+  surname: "Yılmaz",
+  role: "user",
+  createdAt: Timestamp.now(),
+  ...over,
+});
+
+describe("AuthService", () => {
+  let service: AuthService;
+  let userRepo: Record<string, ReturnType<typeof mock>>;
+  let credRepo: Record<string, ReturnType<typeof mock>>;
+  let inviteRepo: Record<string, ReturnType<typeof mock>>;
+  let spies: { mockRestore: () => void }[] = [];
 
   beforeEach(() => {
+    resetLoginThrottle();
     spyOn(logger, "info").mockImplementation(() => {});
     spyOn(logger, "error").mockImplementation(() => {});
     spyOn(logger, "warn").mockImplementation(() => {});
 
-    mockDeleteUser = mock();
-    verifyFirebaseTokenSpy = spyOn(firebaseConfig, "verifyFirebaseToken");
-    getAuthSpy = spyOn(firebaseAdminAuth, "getAuth").mockReturnValue({
-      deleteUser: mockDeleteUser,
-    } as any);
-
-    companyRepoFindByIdSpy = spyOn(CompanyRepository.prototype, "findById");
-    companyRepoRemoveUserSpy = spyOn(CompanyRepository.prototype, "removeUser");
-    companyServiceDeleteCompanySpy = spyOn(CompanyService.prototype, "deleteCompany");
-
-    mockUserRepo = {
-      create: mock(),
-      findById: mock(),
-      findByPhoneNumber: mock(),
+    userRepo = {
+      create: mock(async (u: FIUser) => u),
+      findById: mock(async () => null),
+      findByPhoneNumber: mock(async () => null),
+      findAllByPhoneNumber: mock(async () => []),
       update: mock(),
-      delete: mock(),
+      delete: mock(async () => true),
     };
+    credRepo = {
+      findById: mock(async () => null),
+      findByIds: mock(async () => []),
+      setPassword: mock(async (id: string, passwordHash: string) => ({_id: id, passwordHash, tokenVersion: 1})),
+      getOrCreate: mock(async (id: string) => ({_id: id, tokenVersion: 0})),
+      setResetCode: mock(async () => {}),
+      incrementResetAttempts: mock(async () => {}),
+      clearResetCode: mock(async () => {}),
+      delete: mock(async () => {}),
+    };
+    inviteRepo = {findPendingByPhone: mock(async () => [])};
 
-    authService = new AuthService(mockUserRepo as UserRepository);
+    service = new AuthService(
+      userRepo as unknown as UserRepository,
+      credRepo as unknown as UserCredentialsRepository,
+      inviteRepo as unknown as CompanyInviteRepository,
+    );
   });
 
   afterEach(() => {
-    verifyFirebaseTokenSpy?.mockRestore?.();
-    getAuthSpy?.mockRestore?.();
-    companyRepoFindByIdSpy?.mockRestore?.();
-    companyRepoRemoveUserSpy?.mockRestore?.();
-    companyServiceDeleteCompanySpy?.mockRestore?.();
+    spies.forEach((s) => s.mockRestore());
+    spies = [];
   });
 
-  describe("registerUser", () => {
-    const validData = { name: "Ahmet", surname: "Yılmaz" };
+  describe("register", () => {
+    it("normalizes phone to +90, stores hashed password and creates the company", async () => {
+      const createCompany = spyOn(CompanyService.prototype, "createCompany").mockResolvedValue({} as any);
+      spies.push(createCompany);
 
-    it("should successfully register a new user when token is valid and user does not exist", async () => {
-      verifyFirebaseTokenSpy.mockResolvedValue({
-        uid: "user-123",
-        phone_number: "+905551112233",
-      });
-      (mockUserRepo.findById as any).mockResolvedValue(null);
-      (mockUserRepo.findByPhoneNumber as any).mockResolvedValue(null);
-      (mockUserRepo.create as any).mockImplementation((u: FIUser) => Promise.resolve(u));
-
-      const result = await authService.registerUser("valid-token", validData);
-
-      expect(verifyFirebaseTokenSpy).toHaveBeenCalledWith("valid-token");
-      expect(mockUserRepo.findById).toHaveBeenCalledWith("user-123");
-      expect(mockUserRepo.findByPhoneNumber).toHaveBeenCalledWith("+905551112233");
-      expect(mockUserRepo.create).toHaveBeenCalled();
-
-      expect(result._id).toBe("user-123");
-      expect(result.phoneNumber).toBe("+905551112233");
-      expect(result.name).toBe("Ahmet");
-      expect(result.surname).toBe("Yılmaz");
-      expect(result.role).toBe("user");
-      expect(result.createdAt).toBeDefined();
-    });
-
-    it("should return existing user without creating new one if user ID already exists (idempotency)", async () => {
-      const existingUser: FIUser = {
-        _id: "user-123",
-        phoneNumber: "+905551112233",
-        name: "Eski",
-        surname: "Kullanici",
-        role: "user",
-        createdAt: Timestamp.now(),
-      };
-
-      verifyFirebaseTokenSpy.mockResolvedValue({
-        uid: "user-123",
-        phone_number: "+905551112233",
-      });
-      (mockUserRepo.findById as any).mockResolvedValue(existingUser);
-
-      const result = await authService.registerUser("valid-token", validData);
-
-      expect(result).toEqual(existingUser);
-      expect(mockUserRepo.create).not.toHaveBeenCalled();
-      expect(mockUserRepo.findByPhoneNumber).not.toHaveBeenCalled();
-    });
-
-    it("should throw AppError(400) if token does not contain a phone_number", async () => {
-      verifyFirebaseTokenSpy.mockResolvedValue({
-        uid: "user-no-phone",
-        // phone_number missing
+      const result = await service.register({
+        phoneNumber: "0555 111 22 33",
+        name: "Ahmet",
+        surname: "Yılmaz",
+        password: "secret1",
+        companyName: "Perde Ltd",
       });
 
-      expect(authService.registerUser("token-without-phone", validData)).rejects.toThrow(
-        new AppError(400, "Phone number required in token", "INVALID_TOKEN")
-      );
-      expect(mockUserRepo.create).not.toHaveBeenCalled();
+      const created = userRepo.create!.mock.calls[0]![0] as FIUser;
+      expect(created.phoneNumber).toBe("+905551112233");
+      expect(created._id).toMatch(/^[0-9a-f]{24}$/);
+
+      const [, hash] = credRepo.setPassword!.mock.calls[0]!;
+      expect(hash).not.toBe("secret1");
+      expect(await Bun.password.verify("secret1", hash as string)).toBe(true);
+
+      expect(createCompany).toHaveBeenCalledWith(created._id, "Perde Ltd");
+      expect(result.user.hasPassword).toBe(true);
+      const payload = await verifyAuthToken(result.token);
+      expect(payload.sub).toBe(created._id);
+      expect(payload.tv).toBe(1);
     });
 
-    it("should throw AppError(409) if phone number is already registered to a different user ID", async () => {
-      verifyFirebaseTokenSpy.mockResolvedValue({
-        uid: "new-user-id",
-        phone_number: "+905551112233",
-      });
-      (mockUserRepo.findById as any).mockResolvedValue(null);
-      (mockUserRepo.findByPhoneNumber as any).mockResolvedValue({
-        _id: "another-user-id",
-        phoneNumber: "+905551112233",
-      } as FIUser);
-
-      expect(authService.registerUser("token", validData)).rejects.toThrow(
-        new AppError(409, "Bu telefon numarası zaten kayıtlı", "PHONE_NUMBER_ALREADY_EXISTS")
-      );
-      expect(mockUserRepo.create).not.toHaveBeenCalled();
-    });
-
-    it("should propagate error if token verification fails", async () => {
-      verifyFirebaseTokenSpy.mockRejectedValue(new Error("Invalid authentication token"));
-
-      expect(authService.registerUser("invalid-token", validData)).rejects.toThrow(
-        "Invalid authentication token"
-      );
-    });
-  });
-
-  describe("isNumberRegistered", () => {
-    it("should return { registered: false, hasCompany: false } when phone number is not found", async () => {
-      (mockUserRepo.findByPhoneNumber as any).mockResolvedValue(null);
-
-      const result = await authService.isNumberRegistered("+905550000000");
-
-      expect(result).toEqual({ registered: false, hasCompany: false });
-      expect(mockUserRepo.findByPhoneNumber).toHaveBeenCalledWith("+905550000000");
-    });
-
-    it("should return { registered: true, hasCompany: false } when user exists but has no companyId", async () => {
-      (mockUserRepo.findByPhoneNumber as any).mockResolvedValue({
-        _id: "user-1",
-        phoneNumber: "+905551112233",
-      } as FIUser);
-
-      const result = await authService.isNumberRegistered("+905551112233");
-
-      expect(result).toEqual({ registered: true, hasCompany: false });
-    });
-
-    it("should return { registered: true, hasCompany: true } when user exists and has companyId", async () => {
-      (mockUserRepo.findByPhoneNumber as any).mockResolvedValue({
-        _id: "user-1",
-        phoneNumber: "+905551112233",
-        companyId: "company-999",
-      } as FIUser);
-
-      const result = await authService.isNumberRegistered("+905551112233");
-
-      expect(result).toEqual({ registered: true, hasCompany: true });
-    });
-  });
-
-  describe("getUserById", () => {
-    it("should return user when user exists", async () => {
-      const mockUser: FIUser = {
-        _id: "user-123",
-        phoneNumber: "+905551112233",
-        name: "Mehmet",
-        surname: "Kaya",
-        role: "admin",
-        createdAt: Timestamp.now(),
-      };
-      (mockUserRepo.findById as any).mockResolvedValue(mockUser);
-
-      const result = await authService.getUserById("user-123");
-
-      expect(result).toEqual(mockUser);
-      expect(mockUserRepo.findById).toHaveBeenCalledWith("user-123");
-    });
-
-    it("should throw AppError(404) when user is not found", async () => {
-      (mockUserRepo.findById as any).mockResolvedValue(null);
-
-      expect(authService.getUserById("non-existent-user")).rejects.toThrow(
-        new AppError(404, "User not found")
-      );
-    });
-  });
-
-  describe("updateProfile", () => {
-    it("should successfully update user profile and return updated user", async () => {
-      const existingUser: FIUser = {
-        _id: "user-123",
-        phoneNumber: "+905551112233",
-        name: "Eski",
-        surname: "Ad",
-        role: "user",
-        createdAt: Timestamp.now(),
-      };
-      const updatedUser: FIUser = {
-        ...existingUser,
-        name: "Yeni",
-        surname: "Soyad",
-      };
-
-      (mockUserRepo.findById as any).mockResolvedValue(existingUser);
-      (mockUserRepo.update as any).mockResolvedValue(updatedUser);
-
-      const result = await authService.updateProfile("user-123", {
-        name: "Yeni",
-        surname: "Soyad",
-      });
-
-      expect(mockUserRepo.findById).toHaveBeenCalledWith("user-123");
-      expect(mockUserRepo.update).toHaveBeenCalledWith("user-123", {
-        name: "Yeni",
-        surname: "Soyad",
-      });
-      expect(result).toEqual(updatedUser);
-    });
-
-    it("should throw AppError(404) if user does not exist", async () => {
-      (mockUserRepo.findById as any).mockResolvedValue(null);
-
+    it("rejects an already registered phone number", async () => {
+      userRepo.findByPhoneNumber!.mockResolvedValue(makeUser());
       expect(
-        authService.updateProfile("missing-user", { name: "A", surname: "B" })
-      ).rejects.toThrow(new AppError(404, "User not found"));
-      expect(mockUserRepo.update).not.toHaveBeenCalled();
+        service.register({phoneNumber: "5551112233", name: "A1", surname: "B1", password: "secret1", companyName: "X"}),
+      ).rejects.toMatchObject({statusCode: 409, code: "PHONE_NUMBER_ALREADY_EXISTS"});
     });
 
-    it("should throw AppError(500) if repository update fails to return updated document", async () => {
-      (mockUserRepo.findById as any).mockResolvedValue({ _id: "user-123" });
-      (mockUserRepo.update as any).mockResolvedValue(null);
-
+    it("requires a company name unless the phone has a pending invite", async () => {
       expect(
-        authService.updateProfile("user-123", { name: "A", surname: "B" })
-      ).rejects.toThrow(new AppError(500, "Failed to update profile"));
+        service.register({phoneNumber: "5551112233", name: "Ali", surname: "Veli", password: "secret1"}),
+      ).rejects.toMatchObject({code: "COMPANY_NAME_REQUIRED"});
+
+      inviteRepo.findPendingByPhone!.mockResolvedValue([{_id: "inv"}]);
+      const createCompany = spyOn(CompanyService.prototype, "createCompany");
+      spies.push(createCompany);
+      const result = await service.register({phoneNumber: "5551112233", name: "Ali", surname: "Veli", password: "secret1"});
+      expect(result.token).toBeString();
+      expect(createCompany).not.toHaveBeenCalled();
+    });
+
+    it("maps a duplicate-key race to 409", async () => {
+      userRepo.create!.mockRejectedValue(Object.assign(new Error("dup"), {code: 11000}));
+      expect(
+        service.register({phoneNumber: "5551112233", name: "Ali", surname: "Veli", password: "secret1", companyName: "X"}),
+      ).rejects.toMatchObject({statusCode: 409});
+    });
+
+    it("rejects an invalid phone number", async () => {
+      expect(
+        service.register({phoneNumber: "12", name: "Ali", surname: "Veli", password: "secret1", companyName: "X"}),
+      ).rejects.toMatchObject({code: "INVALID_PHONE_NUMBER"});
+    });
+  });
+
+  describe("login", () => {
+    const user = makeUser();
+    let creds: UserCredentials;
+
+    beforeEach(async () => {
+      creds = {_id: user._id, passwordHash: await hashSecret("secret1"), tokenVersion: 3};
+      userRepo.findAllByPhoneNumber!.mockResolvedValue([user]);
+      credRepo.findByIds!.mockResolvedValue([creds]);
+    });
+
+    it("issues a JWT carrying the current token version", async () => {
+      const result = await service.login("05551112233", "secret1");
+      expect(userRepo.findAllByPhoneNumber).toHaveBeenCalledWith("+905551112233");
+      const payload = await verifyAuthToken(result.token);
+      expect(payload).toMatchObject({sub: user._id, tv: 3});
+      expect(result.user).toMatchObject({_id: user._id, hasPassword: true});
+    });
+
+    it("rejects a wrong password", async () => {
+      expect(service.login("5551112233", "nope")).rejects.toMatchObject({statusCode: 401, code: "INVALID_CREDENTIALS"});
+    });
+
+    it("rejects an unknown phone with the same error", async () => {
+      userRepo.findAllByPhoneNumber!.mockResolvedValue([]);
+      credRepo.findByIds!.mockResolvedValue([]);
+      expect(service.login("5559998877", "secret1")).rejects.toMatchObject({code: "INVALID_CREDENTIALS"});
+    });
+
+    it("tells a legacy (Firebase) user without password to get a code", async () => {
+      credRepo.findByIds!.mockResolvedValue([]);
+      expect(service.login("5551112233", "whatever")).rejects.toMatchObject({statusCode: 403, code: "PASSWORD_NOT_SET"});
+    });
+
+    it("throttles after repeated failures", async () => {
+      for (let i = 0; i < 10; i++) {
+        await service.login("5551112233", "bad").catch(() => {});
+      }
+      expect(service.login("5551112233", "secret1")).rejects.toMatchObject({statusCode: 429});
+    });
+
+    it("picks the account that has a password when an old duplicate exists", async () => {
+      const dup = makeUser({_id: "old-dup"});
+      userRepo.findAllByPhoneNumber!.mockResolvedValue([dup, user]);
+      const result = await service.login("5551112233", "secret1");
+      expect(result.user._id).toBe(user._id);
+    });
+  });
+
+  describe("exchangeLegacyFirebaseToken", () => {
+    it("turns a valid Firebase session into a JWT without a password", async () => {
+      spies.push(spyOn(firebaseConfig, "verifyFirebaseToken").mockResolvedValue({uid: "fb-uid"} as any));
+      userRepo.findById!.mockResolvedValue(makeUser({_id: "fb-uid"}));
+
+      const result = await service.exchangeLegacyFirebaseToken("fb-token");
+
+      expect(credRepo.getOrCreate!.mock.calls[0]![0]).toBe("fb-uid");
+      expect(result.user.hasPassword).toBe(false);
+      expect((await verifyAuthToken(result.token)).sub).toBe("fb-uid");
+    });
+
+    it("fails for an invalid Firebase token", async () => {
+      spies.push(spyOn(firebaseConfig, "verifyFirebaseToken").mockRejectedValue(new Error("bad")));
+      expect(service.exchangeLegacyFirebaseToken("x")).rejects.toMatchObject({code: "LEGACY_TOKEN_INVALID"});
+    });
+
+    it("fails when the Firebase user never finished registration", async () => {
+      spies.push(spyOn(firebaseConfig, "verifyFirebaseToken").mockResolvedValue({uid: "ghost"} as any));
+      expect(service.exchangeLegacyFirebaseToken("x")).rejects.toMatchObject({code: "LEGACY_USER_NOT_FOUND"});
+    });
+  });
+
+  describe("changePassword", () => {
+    beforeEach(() => {
+      userRepo.findById!.mockResolvedValue(makeUser());
+    });
+
+    it("lets a migrated user without password set one without the current password", async () => {
+      credRepo.findById!.mockResolvedValue({_id: "user-1", tokenVersion: 0});
+      const result = await service.changePassword("user-1", {newPassword: "newpass"});
+      expect(credRepo.setPassword).toHaveBeenCalled();
+      expect(result.user.hasPassword).toBe(true);
+    });
+
+    it("requires the correct current password when one exists", async () => {
+      credRepo.findById!.mockResolvedValue({_id: "user-1", tokenVersion: 1, passwordHash: await hashSecret("oldpass")});
+      expect(service.changePassword("user-1", {newPassword: "newpass"})).rejects.toMatchObject({code: "INVALID_CURRENT_PASSWORD"});
+      expect(service.changePassword("user-1", {currentPassword: "wrong", newPassword: "newpass"})).rejects.toMatchObject({
+        code: "INVALID_CURRENT_PASSWORD",
+      });
+      const ok = await service.changePassword("user-1", {currentPassword: "oldpass", newPassword: "newpass"});
+      expect(ok.token).toBeString();
+    });
+  });
+
+  describe("password reset codes", () => {
+    it("creates a 6-digit code and stores only its hash", async () => {
+      userRepo.findById!.mockResolvedValue(makeUser());
+      const {code, expiresAt} = await service.createPasswordResetCode("sudo-1", "user-1");
+
+      expect(code).toMatch(/^\d{6}$/);
+      expect(expiresAt.getTime()).toBeGreaterThan(Date.now());
+      const stored = credRepo.setResetCode!.mock.calls[0]![1] as any;
+      expect(stored.codeHash).not.toBe(code);
+      expect(stored).toMatchObject({attempts: 0, createdBy: "sudo-1"});
+    });
+
+    it("sets the password with a valid code", async () => {
+      const user = makeUser();
+      userRepo.findAllByPhoneNumber!.mockResolvedValue([user]);
+      credRepo.findByIds!.mockResolvedValue([
+        {_id: user._id, tokenVersion: 0, resetCode: {codeHash: await hashSecret("123456"), expiresAt: new Date(Date.now() + 60_000), attempts: 0}},
+      ]);
+
+      const result = await service.resetPasswordWithCode({phoneNumber: "5551112233", code: "123456", newPassword: "newpass"});
+
+      expect(credRepo.setPassword!.mock.calls[0]![0]).toBe(user._id);
+      expect(result.token).toBeString();
+    });
+
+    it("rejects a wrong code and counts the attempt", async () => {
+      const user = makeUser();
+      userRepo.findAllByPhoneNumber!.mockResolvedValue([user]);
+      credRepo.findByIds!.mockResolvedValue([
+        {_id: user._id, tokenVersion: 0, resetCode: {codeHash: await hashSecret("123456"), expiresAt: new Date(Date.now() + 60_000), attempts: 0}},
+      ]);
+
+      expect(service.resetPasswordWithCode({phoneNumber: "5551112233", code: "000000", newPassword: "newpass"})).rejects.toMatchObject({
+        code: "INVALID_RESET_CODE",
+      });
+      await Bun.sleep(0);
+      expect(credRepo.setPassword).not.toHaveBeenCalled();
+    });
+
+    it("rejects expired or exhausted codes", async () => {
+      const user = makeUser();
+      userRepo.findAllByPhoneNumber!.mockResolvedValue([user]);
+      credRepo.findByIds!.mockResolvedValue([
+        {_id: user._id, tokenVersion: 0, resetCode: {codeHash: await hashSecret("123456"), expiresAt: new Date(Date.now() - 1), attempts: 0}},
+      ]);
+      expect(service.resetPasswordWithCode({phoneNumber: "5551112233", code: "123456", newPassword: "newpass"})).rejects.toMatchObject({
+        code: "INVALID_RESET_CODE",
+      });
+
+      credRepo.findByIds!.mockResolvedValue([
+        {_id: user._id, tokenVersion: 0, resetCode: {codeHash: await hashSecret("123456"), expiresAt: new Date(Date.now() + 60_000), attempts: 5}},
+      ]);
+      expect(service.resetPasswordWithCode({phoneNumber: "5551112233", code: "123456", newPassword: "newpass"})).rejects.toMatchObject({
+        code: "INVALID_RESET_CODE",
+      });
     });
   });
 
   describe("deleteAccount", () => {
-    it("should throw AppError(404) if user does not exist", async () => {
-      (mockUserRepo.findById as any).mockResolvedValue(null);
+    it("removes a member from the company and deletes user + credentials", async () => {
+      userRepo.findById!.mockResolvedValue(makeUser({_id: "m", companyId: "c1"}));
+      const findCompany = spyOn(CompanyRepository.prototype, "findById").mockResolvedValue({creatorUserId: "owner"} as any);
+      const removeUser = spyOn(CompanyRepository.prototype, "removeUser").mockResolvedValue(true as any);
+      spies.push(findCompany, removeUser);
 
-      expect(authService.deleteAccount("non-existing-user")).rejects.toThrow(
-        new AppError(404, "User not found")
-      );
-      expect(mockUserRepo.delete).not.toHaveBeenCalled();
+      await service.deleteAccount("m");
+
+      expect(removeUser).toHaveBeenCalledWith("c1", "m");
+      expect(userRepo.delete).toHaveBeenCalledWith("m");
+      expect(credRepo.delete).toHaveBeenCalledWith("m");
     });
 
-    it("should delete independent user (without companyId) and remove from Firebase Auth", async () => {
-      const userWithoutCompany: FIUser = {
-        _id: "user-solo",
-        phoneNumber: "+905551112233",
-        name: "Solo",
-        surname: "User",
-        role: "user",
-        createdAt: Timestamp.now(),
-      };
-      (mockUserRepo.findById as any).mockResolvedValue(userWithoutCompany);
-      (mockUserRepo.delete as any).mockResolvedValue(true);
-      mockDeleteUser.mockResolvedValue(undefined);
+    it("deletes the company first when the user is its owner", async () => {
+      userRepo.findById!.mockResolvedValue(makeUser({_id: "owner", companyId: "c1"}));
+      const findCompany = spyOn(CompanyRepository.prototype, "findById").mockResolvedValue({creatorUserId: "owner"} as any);
+      const deleteCompany = spyOn(CompanyService.prototype, "deleteCompany").mockResolvedValue(undefined);
+      spies.push(findCompany, deleteCompany);
 
-      await authService.deleteAccount("user-solo");
+      await service.deleteAccount("owner");
 
-      expect(companyServiceDeleteCompanySpy).not.toHaveBeenCalled();
-      expect(companyRepoRemoveUserSpy).not.toHaveBeenCalled();
-      expect(mockUserRepo.delete).toHaveBeenCalledWith("user-solo");
-      expect(mockDeleteUser).toHaveBeenCalledWith("user-solo");
+      expect(deleteCompany).toHaveBeenCalledWith("owner");
+      expect(userRepo.delete).toHaveBeenCalledWith("owner");
     });
 
-    it("should delete company first if user is the company owner (creatorUserId)", async () => {
-      const ownerUser: FIUser = {
-        _id: "owner-id",
-        phoneNumber: "+905551112233",
-        name: "Owner",
-        surname: "User",
-        role: "admin",
-        companyId: "company-100",
-        createdAt: Timestamp.now(),
-      };
-      (mockUserRepo.findById as any).mockResolvedValue(ownerUser);
-      companyRepoFindByIdSpy.mockResolvedValue({
-        _id: "company-100",
-        name: "Test Perde Ltd",
-        creatorUserId: "owner-id",
-      });
-      companyServiceDeleteCompanySpy.mockResolvedValue(undefined);
-      (mockUserRepo.delete as any).mockResolvedValue(true);
-      mockDeleteUser.mockResolvedValue(undefined);
-
-      await authService.deleteAccount("owner-id");
-
-      expect(companyRepoFindByIdSpy).toHaveBeenCalledWith("company-100");
-      expect(companyServiceDeleteCompanySpy).toHaveBeenCalledWith("owner-id");
-      expect(companyRepoRemoveUserSpy).not.toHaveBeenCalled();
-      expect(mockUserRepo.delete).toHaveBeenCalledWith("owner-id");
-      expect(mockDeleteUser).toHaveBeenCalledWith("owner-id");
-    });
-
-    it("should only remove user from company if user is a regular member (not creatorUserId)", async () => {
-      const memberUser: FIUser = {
-        _id: "member-id",
-        phoneNumber: "+905551112233",
-        name: "Member",
-        surname: "User",
-        role: "user",
-        companyId: "company-100",
-        createdAt: Timestamp.now(),
-      };
-      (mockUserRepo.findById as any).mockResolvedValue(memberUser);
-      companyRepoFindByIdSpy.mockResolvedValue({
-        _id: "company-100",
-        name: "Test Perde Ltd",
-        creatorUserId: "someone-else-owner",
-      });
-      companyRepoRemoveUserSpy.mockResolvedValue(true);
-      (mockUserRepo.delete as any).mockResolvedValue(true);
-      mockDeleteUser.mockResolvedValue(undefined);
-
-      await authService.deleteAccount("member-id");
-
-      expect(companyRepoFindByIdSpy).toHaveBeenCalledWith("company-100");
-      expect(companyRepoRemoveUserSpy).toHaveBeenCalledWith("company-100", "member-id");
-      expect(companyServiceDeleteCompanySpy).not.toHaveBeenCalled();
-      expect(mockUserRepo.delete).toHaveBeenCalledWith("member-id");
-      expect(mockDeleteUser).toHaveBeenCalledWith("member-id");
-    });
-
-    it("should continue deletion gracefully even if Firebase Auth deletion fails", async () => {
-      const memberUser: FIUser = {
-        _id: "member-id",
-        phoneNumber: "+905551112233",
-        name: "Member",
-        surname: "User",
-        role: "user",
-        createdAt: Timestamp.now(),
-      };
-      (mockUserRepo.findById as any).mockResolvedValue(memberUser);
-      (mockUserRepo.delete as any).mockResolvedValue(true);
-      mockDeleteUser.mockRejectedValue(new Error("Firebase network error"));
-
-      // Should not throw
-      await expect(authService.deleteAccount("member-id")).resolves.toBeUndefined();
-
-      expect(mockUserRepo.delete).toHaveBeenCalledWith("member-id");
-      expect(mockDeleteUser).toHaveBeenCalledWith("member-id");
+    it("404s for a missing user", async () => {
+      expect(service.deleteAccount("nobody")).rejects.toMatchObject({statusCode: 404});
     });
   });
 });

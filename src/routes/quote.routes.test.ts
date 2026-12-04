@@ -2,16 +2,18 @@ import { describe, expect, it, mock, spyOn, beforeEach, afterEach } from "bun:te
 import { Hono } from "hono";
 import type { Env } from "@/types/hono";
 import { QuoteService } from "@/services/quote.service";
-import * as firebaseConfig from "@/config/firebase";
 import { UserRepository } from "@/repositories/user.repository";
+import { UserCredentialsRepository } from "@/repositories/user-credentials.repository";
+import { signAuthToken } from "@/utils/jwt";
 import { quoteRoutes } from "./quote.routes";
 
 describe("Quote Routes - Item Description & VAT Endpoints", () => {
   let app: Hono<Env>;
   let mockUser: any;
+  let authToken: string;
   let activeSpies: Array<{ mockRestore: () => void }> = [];
 
-  beforeEach(() => {
+  beforeEach(async () => {
     mockUser = {
       _id: "user-1",
       name: "Ahmet",
@@ -21,8 +23,9 @@ describe("Quote Routes - Item Description & VAT Endpoints", () => {
       phoneNumber: "+905551234567",
     };
 
+    authToken = await signAuthToken("user-1", 0);
     activeSpies.push(
-      spyOn(firebaseConfig, "verifyFirebaseToken").mockResolvedValue({ uid: "user-1" } as any)
+      spyOn(UserCredentialsRepository.prototype, "findById").mockResolvedValue({ _id: "user-1", tokenVersion: 0 })
     );
     activeSpies.push(
       spyOn(UserRepository.prototype, "findById").mockResolvedValue(mockUser)
@@ -64,7 +67,7 @@ describe("Quote Routes - Item Description & VAT Endpoints", () => {
           method: "PATCH",
           headers: {
             "Content-Type": "application/json",
-            Authorization: "Bearer mock-token",
+            Authorization: `Bearer ${authToken}`,
           },
           body: JSON.stringify({ description: "Özel pileli dikim" }),
         }
@@ -88,7 +91,7 @@ describe("Quote Routes - Item Description & VAT Endpoints", () => {
         {
           method: "GET",
           headers: {
-            Authorization: "Bearer mock-token",
+            Authorization: `Bearer ${authToken}`,
           },
         }
       );
@@ -119,7 +122,7 @@ describe("Quote Routes - Item Description & VAT Endpoints", () => {
         {
           method: "DELETE",
           headers: {
-            Authorization: "Bearer mock-token",
+            Authorization: `Bearer ${authToken}`,
           },
         }
       );
@@ -161,7 +164,7 @@ describe("Quote Routes - Item Description & VAT Endpoints", () => {
           method: "PATCH",
           headers: {
             "Content-Type": "application/json",
-            Authorization: "Bearer mock-token",
+            Authorization: `Bearer ${authToken}`,
           },
           body: JSON.stringify({ vatRate: 20 }),
         }
@@ -204,7 +207,7 @@ describe("Quote Routes - Item Description & VAT Endpoints", () => {
           method: "PATCH",
           headers: {
             "Content-Type": "application/json",
-            Authorization: "Bearer mock-token",
+            Authorization: `Bearer ${authToken}`,
           },
           body: JSON.stringify({ vatRate: 0 }),
         }
@@ -231,7 +234,7 @@ describe("Quote Routes - Item Description & VAT Endpoints", () => {
         {
           method: "GET",
           headers: {
-            Authorization: "Bearer mock-token",
+            Authorization: `Bearer ${authToken}`,
           },
         }
       );
@@ -265,7 +268,7 @@ describe("Quote Routes - Item Description & VAT Endpoints", () => {
         {
           method: "DELETE",
           headers: {
-            Authorization: "Bearer mock-token",
+            Authorization: `Bearer ${authToken}`,
           },
         }
       );
