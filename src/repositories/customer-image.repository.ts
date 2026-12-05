@@ -300,6 +300,41 @@ export class CustomerImageRepository {
     }
   }
 
+  /**
+   * Galeri için sayfalı liste (en yeni önce). İmleç: son öğenin "<_seconds>_<_nanoseconds>_<_id>" değeri.
+   * Sıralama yükleme zamanı + _id ile kararlı; yeni yükleme olsa da sayfalar kaymaz.
+   */
+  async findPage(
+    companyId: string,
+    limit: number,
+    cursor?: { seconds: number; nanos: number; id: ObjectId },
+  ): Promise<{ items: CustomerImageMetadata[]; nextCursor: string | null }> {
+    const filter = cursor
+      ? {
+          $or: [
+            {"uploadedAt._seconds": {$lt: cursor.seconds}},
+            {"uploadedAt._seconds": cursor.seconds, "uploadedAt._nanoseconds": {$lt: cursor.nanos}},
+            {"uploadedAt._seconds": cursor.seconds, "uploadedAt._nanoseconds": cursor.nanos, _id: {$lt: cursor.id}},
+          ],
+        }
+      : {};
+
+    const docs = (await this.getCollection(companyId)
+      .find(filter as any, {projection: {fileId: 0}})
+      .sort({"uploadedAt._seconds": -1, "uploadedAt._nanoseconds": -1, _id: -1})
+      .limit(limit + 1)
+      .toArray()) as CustomerImageMetadata[];
+
+    const hasMore = docs.length > limit;
+    const items = hasMore ? docs.slice(0, limit) : docs;
+    const last = items[items.length - 1] as any;
+    const nextCursor =
+      hasMore && last
+        ? `${last.uploadedAt?._seconds ?? 0}_${last.uploadedAt?._nanoseconds ?? 0}_${last._id.toString()}`
+        : null;
+    return {items, nextCursor};
+  }
+
   async findByCustomerId(companyId: string, customerId: string): Promise<CustomerImageMetadata[]> {
     try {
       const collection = this.getCollection(companyId);

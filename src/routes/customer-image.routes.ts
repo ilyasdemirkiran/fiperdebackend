@@ -22,8 +22,20 @@ function getService(): CustomerImageService {
 customerImageRoutes.use("*", authMiddleware);
 
 // GET /api/customers/images - List all images (no customerId filter)
+// ?limit=30&cursor=... → { items, nextCursor } (galeri sayfalama). Parametresiz: eski davranış, tüm liste.
+const imagePageQuerySchema = z.object({
+  limit: z.coerce.number().int().min(1).max(100),
+  cursor: z.string().max(100).optional(),
+});
+
 customerImageRoutes.get("/images", async (c) => {
   const user = c.get("user");
+
+  if (c.req.query("limit") !== undefined) {
+    const {limit, cursor} = imagePageQuerySchema.parse(c.req.query());
+    const page = await getService().listImagesPage(user.companyId!, limit, cursor || undefined);
+    return c.json(successResponse({items: toResponseArray(page.items), nextCursor: page.nextCursor}));
+  }
 
   const images = await getService().listAllImages(user.companyId!);
   return c.json(successResponse(toResponseArray(images)));

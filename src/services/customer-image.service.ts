@@ -120,6 +120,23 @@ export class CustomerImageService {
     return await this.repository.findAll(companyId);
   }
 
+  /** Galeri sayfası: limit + imleç ile sayfalı liste. Geçersiz imleç → 400. */
+  async listImagesPage(
+    companyId: string,
+    limit: number,
+    cursor?: string,
+  ): Promise<{ items: CustomerImageMetadata[]; nextCursor: string | null }> {
+    let parsed: { seconds: number; nanos: number; id: ObjectId } | undefined;
+    if (cursor) {
+      const [seconds, nanos, id] = cursor.split("_");
+      if (!seconds || !nanos || !id || !ObjectId.isValid(id) || Number.isNaN(Number(seconds)) || Number.isNaN(Number(nanos))) {
+        throw new AppError(400, "Invalid cursor", "INVALID_CURSOR");
+      }
+      parsed = {seconds: Number(seconds), nanos: Number(nanos), id: new ObjectId(id)};
+    }
+    return await this.repository.findPage(companyId, limit, parsed);
+  }
+
   async listImagesByCustomer(
     companyId: string,
     customerId: string
