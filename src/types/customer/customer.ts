@@ -93,6 +93,8 @@ export const updateCustomerSchema = customerBaseSchema
     imageCount: true,
     createdAt: true,
   })
+  // Kısmi güncellemede gönderilmeyen durum "active"e dönmesin (taban şemadaki varsayılan yalnızca oluşturmada)
+  .extend({status: customerStatusSchema})
   .partial();
 
 // Input types

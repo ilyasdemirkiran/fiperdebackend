@@ -135,6 +135,14 @@ describe("CustomerService Unit Tests", () => {
       expect(result.name).toBe("Yeni İsim");
     });
 
+    it("keeps status as sent and does not reset it on partial updates", async () => {
+      (mockCustomerRepo.exists as any).mockResolvedValue(true);
+      (mockCustomerRepo.update as any).mockResolvedValue({ name: "X" });
+
+      await customerService.updateCustomer(companyId, customerId, { status: "inactive" } as any);
+      expect(mockCustomerRepo.update).toHaveBeenLastCalledWith(companyId, customerId, { status: "inactive" });
+    });
+
     it("should throw AppError(500) if update returns null", async () => {
       (mockCustomerRepo.exists as any).mockResolvedValue(true);
       (mockCustomerRepo.update as any).mockResolvedValue(null);
