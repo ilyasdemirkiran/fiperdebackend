@@ -55,11 +55,21 @@ export function getDatabaseForCompany(companyId: string): Db {
   dbCache.set(dbName, db);
 
   // Schedule index creation (non-blocking)
-  createIndexesForCompany(db).catch((err) => {
-    console.error(`⚠️ Index creation warning for ${dbName}:`, err);
-  });
+  const indexing = createIndexesForCompany(db)
+    .catch((err) => {
+      console.error(`⚠️ Index creation warning for ${dbName}:`, err);
+    })
+    .finally(() => pendingIndexCreations.delete(indexing));
+  pendingIndexCreations.add(indexing);
 
   return db;
+}
+
+/** Arka planda süren tenant index oluşturmaları (script'ler bağlantıyı kapatmadan önce bekler). */
+const pendingIndexCreations = new Set<Promise<void>>();
+
+export async function waitForPendingIndexCreations(): Promise<void> {
+  await Promise.all(pendingIndexCreations);
 }
 
 /**
