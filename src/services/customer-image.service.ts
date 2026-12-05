@@ -7,6 +7,7 @@ import {ObjectId} from "mongodb";
 import {UploadSessionRepository} from "@/repositories/upload-session.repository";
 import type {InitUploadInput, UploadChunk, UploadSession} from "@/types/common/upload";
 import type {Readable} from "stream";
+import {makeThumbnail, THUMBNAIL_MIME_TYPE, type ThumbnailMaker} from "@/utils/thumbnail";
 
 export interface UploadImageInput {
   title: string;
@@ -20,13 +21,18 @@ export interface UploadImageInput {
 export class CustomerImageService {
   private repository: CustomerImageRepository;
   private uploadRepository: UploadSessionRepository;
+  private thumbnailMaker: ThumbnailMaker;
+  /** Aynı görselin küçük resmi eşzamanlı istenirse tek üretim yapılır. */
+  private pendingThumbnails = new Map<string, Promise<{ buffer: Buffer; mimeType: string }>>();
 
   constructor(
     repository?: CustomerImageRepository,
-    uploadRepository?: UploadSessionRepository
+    uploadRepository?: UploadSessionRepository,
+    thumbnailMaker?: ThumbnailMaker
   ) {
     this.repository = repository ?? new CustomerImageRepository();
     this.uploadRepository = uploadRepository ?? new UploadSessionRepository();
+    this.thumbnailMaker = thumbnailMaker ?? makeThumbnail;
   }
 
   async uploadImage(
@@ -90,6 +96,75 @@ export class CustomerImageService {
     const buffer = await this.repository.downloadFromGridFS(companyId, image.fileId);
 
     return {buffer, metadata: image};
+  }
+
+  /**
+   * Galeri kartı için küçük resim. İlk istekte orijinalden üretilip GridFS'e kaydedilir,
+   * sonraki isteklerde kayıtlı dosya döner. Üretilemezse (bozuk/desteklenmeyen dosya) orijinal döner.
+   */
+  async getThumbnailData(companyId: string, imageId: string): Promise<{ buffer: Buffer; mimeType: string }> {
+    const image = await this.repository.findById(companyId, imageId);
+
+    if (!image) {
+      throw new AppError(404, "Image not found", "IMAGE_NOT_FOUND");
+    }
+
+    if (image.thumbnailFileId) {
+      try {
+        const buffer = await this.repository.downloadFromGridFS(companyId, image.thumbnailFileId);
+        return {buffer, mimeType: THUMBNAIL_MIME_TYPE};
+      } catch (error) {
+        logger.warn("Stored thumbnail unreadable, serving original", {imageId, companyId});
+      }
+    }
+
+    const key = `${companyId}:${imageId}`;
+    const pending = this.pendingThumbnails.get(key);
+    if (pending) {
+      return pending;
+    }
+
+    const work = this.generateThumbnail(companyId, imageId, image).finally(() => this.pendingThumbnails.delete(key));
+    this.pendingThumbnails.set(key, work);
+    return work;
+  }
+
+  private async generateThumbnail(
+    companyId: string,
+    imageId: string,
+    image: CustomerImage
+  ): Promise<{ buffer: Buffer; mimeType: string }> {
+    const original = await this.repository.downloadFromGridFS(companyId, image.fileId);
+
+    if (image.thumbnailFileId) {
+      // Kayıtlı küçük resim okunamadı; yeniden üretmeye çalışmadan orijinali ver
+      return {buffer: original, mimeType: image.mimeType};
+    }
+
+    let thumbnail: Buffer;
+    try {
+      thumbnail = await this.thumbnailMaker(original);
+    } catch (error) {
+      logger.warn("Thumbnail generation failed, serving original", {imageId, companyId, mimeType: image.mimeType});
+      return {buffer: original, mimeType: image.mimeType};
+    }
+
+    try {
+      const fileId = await this.repository.uploadToGridFS(companyId, `thumb_${image.filename}.webp`, thumbnail, {
+        thumbnailOf: imageId,
+        mimeType: THUMBNAIL_MIME_TYPE,
+      });
+      const saved = await this.repository.setThumbnailFileId(companyId, imageId, fileId);
+      if (!saved) {
+        // Başka bir süreç önce kaydetti (ya da görsel silindi): bu kopya gereksiz
+        await this.repository.deleteFromGridFS(companyId, fileId).catch(() => undefined);
+      }
+    } catch (error) {
+      // Kaydedilemese de üretilen küçük resim bu istekte kullanılır
+      logger.error("Failed to store thumbnail", error);
+    }
+
+    return {buffer: thumbnail, mimeType: THUMBNAIL_MIME_TYPE};
   }
 
   /**

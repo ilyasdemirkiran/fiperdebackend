@@ -211,7 +211,7 @@ export class ManagementRepository {
 
         getCustomerImagesCollection(companyId)
           .find({"uploadedAt._seconds": {$gte: startSeconds, $lte: endSeconds}})
-          .project({fileId: 0}) // Exclude GridFS binary reference for performance
+          .project({fileId: 0, thumbnailFileId: 0}) // Exclude GridFS references
           .sort({"uploadedAt._seconds": -1})
           .toArray() as any,
 

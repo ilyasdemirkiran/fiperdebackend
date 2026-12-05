@@ -14,11 +14,12 @@ export const customerImageSchema = z
     mimeType: z.string(),
     size: z.number(), // bytes
     fileId: z.custom<ObjectId>(), // GridFS file reference
+    thumbnailFileId: z.custom<ObjectId>().optional(), // GridFS küçük resim (ilk istekte üretilir)
     labels: z.array(z.string()).default([]),
   });
 
 export type CustomerImage = z.infer<typeof customerImageSchema>;
 
 // Response type without fileId (for listing)
-export const customerImageMetadataSchema = customerImageSchema.omit({fileId: true});
+export const customerImageMetadataSchema = customerImageSchema.omit({fileId: true, thumbnailFileId: true});
 export type CustomerImageMetadata = z.infer<typeof customerImageMetadataSchema>;

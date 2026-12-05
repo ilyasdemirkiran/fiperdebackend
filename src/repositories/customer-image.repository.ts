@@ -5,6 +5,9 @@ import {logger} from "@/utils/logger";
 import {Readable} from "stream";
 import {getCustomerImagesCollection, getCustomersCollection} from "@/repositories/collections/customer.collections";
 
+/** Listelerde GridFS referansları dönmez. */
+const HIDDEN_FILE_FIELDS = {fileId: 0, thumbnailFileId: 0} as const;
+
 export class CustomerImageRepository {
   private getCollection(companyId: string): Collection<CustomerImage> {
     return getCustomerImagesCollection(companyId);
@@ -247,7 +250,7 @@ export class CustomerImageRepository {
       });
 
       // Return metadata without fileId
-      return images.map(({fileId, ...metadata}) => metadata as CustomerImageMetadata);
+      return images.map(({fileId, thumbnailFileId, ...metadata}) => metadata as CustomerImageMetadata);
     } catch (error) {
       // Cleanup GridFS files if transaction failed
       for (const fileId of uploadedFileIds) {
@@ -279,7 +282,7 @@ export class CustomerImageRepository {
       const collection = this.getCollection(companyId);
       return await collection.findOne(
         {_id: ObjectId.createFromHexString(id)} as any,
-        {projection: {fileId: 0}}
+        {projection: HIDDEN_FILE_FIELDS}
       ) as CustomerImageMetadata | null;
     } catch (error) {
       logger.error("Failed to find image metadata by ID", error);
@@ -291,7 +294,7 @@ export class CustomerImageRepository {
     try {
       const collection = this.getCollection(companyId);
       return await collection
-        .find({}, {projection: {fileId: 0}})
+        .find({}, {projection: HIDDEN_FILE_FIELDS})
         .sort({uploadedAt: -1})
         .toArray() as CustomerImageMetadata[];
     } catch (error) {
@@ -320,7 +323,7 @@ export class CustomerImageRepository {
       : {};
 
     const docs = (await this.getCollection(companyId)
-      .find(filter as any, {projection: {fileId: 0}})
+      .find(filter as any, {projection: HIDDEN_FILE_FIELDS})
       .sort({"uploadedAt._seconds": -1, "uploadedAt._nanoseconds": -1, _id: -1})
       .limit(limit + 1)
       .toArray()) as CustomerImageMetadata[];
@@ -339,7 +342,7 @@ export class CustomerImageRepository {
     try {
       const collection = this.getCollection(companyId);
       return await collection
-        .find({customerId} as any, {projection: {fileId: 0}})
+        .find({customerId} as any, {projection: HIDDEN_FILE_FIELDS})
         .sort({uploadedAt: -1})
         .toArray() as CustomerImageMetadata[];
     } catch (error) {
@@ -354,7 +357,7 @@ export class CustomerImageRepository {
       return await collection
         .find(
           {labels: {$in: labelIds}} as any,
-          {projection: {fileId: 0}}
+          {projection: HIDDEN_FILE_FIELDS}
         )
         .sort({uploadedAt: -1})
         .toArray() as CustomerImageMetadata[];
@@ -374,7 +377,7 @@ export class CustomerImageRepository {
       const result = await collection.findOneAndUpdate(
         {_id: ObjectId.createFromHexString(id)} as any,
         {$set: updates},
-        {returnDocument: "after", projection: {fileId: 0}}
+        {returnDocument: "after", projection: HIDDEN_FILE_FIELDS}
       );
       return result as CustomerImageMetadata | null;
     } catch (error) {
@@ -433,6 +436,11 @@ export class CustomerImageRepository {
       if (deleted && image.fileId) {
         await this.deleteFromGridFS(companyId, image.fileId);
       }
+      if (deleted && image.thumbnailFileId) {
+        await this.deleteFromGridFS(companyId, image.thumbnailFileId).catch((error) =>
+          logger.error("Failed to delete thumbnail from GridFS", error),
+        );
+      }
 
       logger.info("Image deleted with GridFS", {imageId, customerId, companyId});
       return deleted;
@@ -442,6 +450,18 @@ export class CustomerImageRepository {
     } finally {
       await session.endSession();
     }
+  }
+
+  /**
+   * Küçük resmin GridFS kimliğini kaydeder. Yalnızca alan boşsa yazar; eşzamanlı iki üretimden
+   * kaybedenin dosyası çağırana false olarak bildirilir (silinmesi için).
+   */
+  async setThumbnailFileId(companyId: string, id: string, thumbnailFileId: ObjectId): Promise<boolean> {
+    const result = await this.getCollection(companyId).updateOne(
+      {_id: ObjectId.createFromHexString(id), thumbnailFileId: {$exists: false}} as any,
+      {$set: {thumbnailFileId}},
+    );
+    return result.modifiedCount === 1;
   }
 
   async exists(companyId: string, id: string): Promise<boolean> {
@@ -467,9 +487,12 @@ export class CustomerImageRepository {
 
       // Delete GridFS files (outside transaction)
       for (const image of images) {
-        if (image.fileId) {
+        for (const fileId of [image.fileId, image.thumbnailFileId]) {
+          if (!fileId) {
+            continue;
+          }
           try {
-            await this.deleteFromGridFS(companyId, image.fileId);
+            await this.deleteFromGridFS(companyId, fileId);
           } catch (error) {
             logger.error("Failed to delete GridFS file during customer cleanup", error);
           }

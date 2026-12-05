@@ -60,6 +60,26 @@ customerImageRoutes.get("/images/:imageId/download", async (c) => {
   });
 });
 
+// GET /api/customers/images/:imageId/thumbnail - Galeri kartı için küçük WebP (ilk istekte üretilir)
+customerImageRoutes.get("/images/:imageId/thumbnail", async (c) => {
+  const user = c.get("user");
+  const imageId = c.req.param("imageId");
+
+  const {buffer, mimeType} = await getService().getThumbnailData(user.companyId!, imageId);
+
+  return new Response(buffer, {
+    headers: {
+      "Content-Type": mimeType,
+      "Content-Length": buffer.length.toString(),
+      // Görsel içeriği değişmez (yeni yükleme = yeni kimlik)
+      "Cache-Control": "private, max-age=31536000, immutable",
+      "Access-Control-Allow-Origin": "*",
+      "Access-Control-Allow-Methods": "GET, OPTIONS",
+      "Access-Control-Allow-Headers": "Content-Type, Authorization",
+    },
+  });
+});
+
 // GET /api/customers/:customerId/images - List images for customer (metadata only)
 customerImageRoutes.get("/:customerId/images", async (c) => {
   const user = c.get("user");

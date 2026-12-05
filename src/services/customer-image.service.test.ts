@@ -141,4 +141,92 @@ describe("CustomerImageService Unit Tests", () => {
       expect(mockImageRepo.deleteWithTransaction).toHaveBeenCalled();
     });
   });
+
+  describe("getThumbnailData", () => {
+    const realImageId = new ObjectId().toHexString();
+    const baseImage = {
+      _id: new ObjectId(realImageId),
+      filename: "perde.jpg",
+      mimeType: "image/jpeg",
+      fileId: new ObjectId(),
+    };
+    let maker: ReturnType<typeof mock>;
+
+    beforeEach(() => {
+      maker = mock(async () => Buffer.from("thumb"));
+      mockImageRepo.uploadToGridFS = mock(async () => new ObjectId());
+      mockImageRepo.setThumbnailFileId = mock(async () => true);
+      mockImageRepo.deleteFromGridFS = mock(async () => {});
+      imageService = new CustomerImageService(
+        mockImageRepo as CustomerImageRepository,
+        mockUploadRepo as UploadSessionRepository,
+        maker as any
+      );
+    });
+
+    it("throws 404 when the image does not exist", async () => {
+      (mockImageRepo.findById as any).mockResolvedValue(null);
+      await expect(imageService.getThumbnailData(companyId, realImageId)).rejects.toThrow(AppError);
+    });
+
+    it("serves the stored thumbnail without regenerating", async () => {
+      const thumbId = new ObjectId();
+      (mockImageRepo.findById as any).mockResolvedValue({...baseImage, thumbnailFileId: thumbId});
+      (mockImageRepo.downloadFromGridFS as any).mockResolvedValue(Buffer.from("stored"));
+
+      const result = await imageService.getThumbnailData(companyId, realImageId);
+
+      expect(result).toEqual({buffer: Buffer.from("stored"), mimeType: "image/webp"});
+      expect(mockImageRepo.downloadFromGridFS).toHaveBeenCalledWith(companyId, thumbId);
+      expect(maker).not.toHaveBeenCalled();
+    });
+
+    it("generates, stores and returns a thumbnail on first request", async () => {
+      (mockImageRepo.findById as any).mockResolvedValue({...baseImage});
+      (mockImageRepo.downloadFromGridFS as any).mockResolvedValue(Buffer.from("original"));
+
+      const result = await imageService.getThumbnailData(companyId, realImageId);
+
+      expect(result).toEqual({buffer: Buffer.from("thumb"), mimeType: "image/webp"});
+      expect(maker).toHaveBeenCalledWith(Buffer.from("original"));
+      expect(mockImageRepo.uploadToGridFS).toHaveBeenCalled();
+      expect(mockImageRepo.setThumbnailFileId).toHaveBeenCalled();
+      expect(mockImageRepo.deleteFromGridFS).not.toHaveBeenCalled();
+    });
+
+    it("deletes its copy when another request stored a thumbnail first", async () => {
+      (mockImageRepo.findById as any).mockResolvedValue({...baseImage});
+      (mockImageRepo.downloadFromGridFS as any).mockResolvedValue(Buffer.from("original"));
+      (mockImageRepo.setThumbnailFileId as any).mockResolvedValue(false);
+
+      await imageService.getThumbnailData(companyId, realImageId);
+
+      expect(mockImageRepo.deleteFromGridFS).toHaveBeenCalled();
+    });
+
+    it("falls back to the original when generation fails", async () => {
+      (mockImageRepo.findById as any).mockResolvedValue({...baseImage});
+      (mockImageRepo.downloadFromGridFS as any).mockResolvedValue(Buffer.from("original"));
+      maker.mockImplementation(async () => {
+        throw new Error("unsupported");
+      });
+
+      const result = await imageService.getThumbnailData(companyId, realImageId);
+
+      expect(result).toEqual({buffer: Buffer.from("original"), mimeType: "image/jpeg"});
+      expect(mockImageRepo.uploadToGridFS).not.toHaveBeenCalled();
+    });
+
+    it("runs a single generation for concurrent requests", async () => {
+      (mockImageRepo.findById as any).mockResolvedValue({...baseImage});
+      (mockImageRepo.downloadFromGridFS as any).mockResolvedValue(Buffer.from("original"));
+
+      await Promise.all([
+        imageService.getThumbnailData(companyId, realImageId),
+        imageService.getThumbnailData(companyId, realImageId),
+      ]);
+
+      expect(maker).toHaveBeenCalledTimes(1);
+    });
+  });
 });
