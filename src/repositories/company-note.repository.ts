@@ -30,6 +30,14 @@ export class CompanyNoteRepository {
     }
   }
 
+  /** Firma id (hex) → not sayısı; firma listesi için tek aggregate. */
+  async countByCompany(): Promise<Map<string, number>> {
+    const rows = await this.getCollection()
+      .aggregate<{ _id: ObjectId; count: number }>([{ $group: { _id: "$companyId", count: { $sum: 1 } } }])
+      .toArray();
+    return new Map(rows.filter((r) => r._id).map((r) => [r._id.toString(), r.count]));
+  }
+
   async findByCompanyId(companyId: string): Promise<CompanyNoteDb[]> {
     try {
       const collection = this.getCollection();

@@ -133,11 +133,13 @@ describe("ManagementService", () => {
       (mockManagementRepo.findAllCompanies as any).mockResolvedValue([comp]);
       (mockManagementRepo.findUsersByIds as any).mockResolvedValue([{ _id: userId, email: "u@t.com" }]);
       (mockSubscriptionRepo.findByCompanyId as any).mockResolvedValue({ status: "active" });
+      mockCompanyNoteRepo.countByCompany = mock(async () => new Map([[companyId, 3]]));
 
       const list = await service.listCompaniesWithUsers();
       expect(list).toHaveLength(1);
       expect(list[0]!.users).toHaveLength(1);
       expect(list[0]!.subscription?.status).toBe("active");
+      expect(list[0]!.notesCount).toBe(3);
     });
 
     it("should promote and demote admin roles", async () => {

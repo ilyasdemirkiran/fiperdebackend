@@ -72,7 +72,10 @@ export class ManagementService {
   }
 
   async listCompaniesWithUsers(): Promise<CompanyWithUsers[]> {
-    const companies = await this.repository.findAllCompanies();
+    const [companies, notesCounts] = await Promise.all([
+      this.repository.findAllCompanies(),
+      this.companyNoteRepo.countByCompany(),
+    ]);
 
     const companiesWithUsers: CompanyWithUsers[] = await Promise.all(
       companies.map(async (company) => {
@@ -80,7 +83,7 @@ export class ManagementService {
           this.repository.findUsersByIds(company.userIds),
           this.subscriptionRepo.findByCompanyId(company._id!.toString())
         ]);
-        return { ...company, users, subscription };
+        return { ...company, users, subscription, notesCount: notesCounts.get(company._id!.toString()) ?? 0 };
       })
     );
 

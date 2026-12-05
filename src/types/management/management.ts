@@ -17,6 +17,8 @@ import type {PageVisitDb} from "@/types/management/page_visit";
 export type CompanyWithUsers = Company & {
   users: FIUser[];
   subscription?: Subscription | null;
+  /** Yönetim paneli notlarının sayısı (yalnızca liste uç noktasında dolu) */
+  notesCount?: number;
 };
 
 // Daily activity for a company on a given date
