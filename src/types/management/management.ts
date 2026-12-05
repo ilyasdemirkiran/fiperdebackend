@@ -50,3 +50,15 @@ export const setVendorAccessSchema = z.object({
 export const promoteUserSchema = z.object({
   role: z.enum(["admin", "user"]),
 });
+
+/** Firma listesindeki tablo için: seçili gündeki değişiklik sayıları (belgelerin kendisi değil). */
+export interface CompanyActivityCounts {
+  companyId: string;
+  customers: number;
+  customerImages: number;
+  sales: number;
+  customerNotes: number;
+  quotes: number;
+  schedules: number;
+  total: number;
+}

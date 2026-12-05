@@ -51,6 +51,19 @@ managementRoutes.get("/companies", async (c) => {
   return c.json(successResponse(toResponseArray(companies)));
 });
 
+// GET /management/companies/activity?date=YYYY-MM-DD - Activity counts of all companies for a day
+managementRoutes.get("/companies/activity", async (c) => {
+  const dateParam = c.req.query("date");
+  if (dateParam && !localDateRegex.test(dateParam)) {
+    return c.json(
+      {success: false, error: {message: "Geçersiz tarih formatı. YYYY-MM-DD formatında olmalıdır (örn: 2026-01-15)"}},
+      400
+    );
+  }
+  const activity = await getManagementService().listCompaniesActivity(dateParam);
+  return c.json(successResponse(activity));
+});
+
 // GET /management/companies/:id/detail - Get company detail with daily activity
 managementRoutes.get("/companies/:id/detail", async (c) => {
   const companyId = c.req.param("id");

@@ -9,7 +9,7 @@ import {getCompaniesCollection, getProductsCollection, getUsersCollection, getVe
 import {getCustomersCollection, getCustomerImagesCollection, getSalesCollection, getCustomerNotesCollection, getPageVisitsCollection} from "@/repositories/collections/customer.collections";
 import {getQuotesCollection} from "@/repositories/collections/quote.collections";
 import {getDaySchedulesCollection} from "@/repositories/collections/schedule.collections";
-import type {CompanyDailyActivity} from "@/types/management/management";
+import type {CompanyActivityCounts, CompanyDailyActivity} from "@/types/management/management";
 
 export class ManagementRepository {
   private getCompaniesCollection(): Collection<Company> {
@@ -156,6 +156,39 @@ export class ManagementRepository {
    * Find all records created on a given date across all tenant collections for a company.
    * createdAt is stored as Firebase Timestamp (with _seconds field).
    */
+  /** Seçili gündeki değişiklik sayıları; tablo için belgeleri çekmeden yalnızca sayar. */
+  async countDailyActivity(companyId: string, date: string): Promise<CompanyActivityCounts> {
+    const startSeconds = Math.floor(new Date(`${date}T00:00:00+03:00`).getTime() / 1000);
+    const endSeconds = Math.floor(new Date(`${date}T23:59:59.999+03:00`).getTime() / 1000);
+    const createdToday = {"createdAt._seconds": {$gte: startSeconds, $lte: endSeconds}};
+
+    const [customers, customerImages, sales, customerNotes, quotes, scheduleAgg] = await Promise.all([
+      getCustomersCollection(companyId).countDocuments(createdToday),
+      getCustomerImagesCollection(companyId).countDocuments({"uploadedAt._seconds": {$gte: startSeconds, $lte: endSeconds}}),
+      getSalesCollection(companyId).countDocuments(createdToday),
+      getCustomerNotesCollection(companyId).countDocuments(createdToday),
+      getQuotesCollection(companyId).countDocuments(createdToday),
+      getDaySchedulesCollection(companyId)
+        .aggregate<{ tasks: number }>([
+          {$match: {date}},
+          {$group: {_id: null, tasks: {$sum: {$size: {$ifNull: ["$tasks", []]}}}}},
+        ])
+        .toArray(),
+    ]);
+    const schedules = scheduleAgg[0]?.tasks ?? 0;
+
+    return {
+      companyId,
+      customers,
+      customerImages,
+      sales,
+      customerNotes,
+      quotes,
+      schedules,
+      total: customers + customerImages + sales + customerNotes + quotes + schedules,
+    };
+  }
+
   async findDailyActivity(companyId: string, date: string): Promise<CompanyDailyActivity> {
     try {
       // Parse the date string (YYYY-MM-DD) to get start/end of day in UTC+3 (Turkey)

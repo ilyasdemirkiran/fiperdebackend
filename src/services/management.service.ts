@@ -11,7 +11,7 @@ import {
   updateCompanyNoteSchema,
   type CompanyNoteDb,
 } from "@/types/company/company_note";
-import type { CompanyWithUsers, VendorWithProducts, CompanyDetail } from "@/types/management/management";
+import type { CompanyActivityCounts, CompanyWithUsers, VendorWithProducts, CompanyDetail } from "@/types/management/management";
 import type { Company } from "@/types/company/company";
 import type { Vendor } from "@/types/vendor/vendor";
 import type { Product } from "@/types/vendor/product/product";
@@ -85,6 +85,26 @@ export class ManagementService {
     );
 
     return companiesWithUsers;
+  }
+
+  /**
+   * Tüm firmaların seçili gündeki değişiklik sayıları (firma listesi tablosu için tek istek).
+   * Firma başına birkaç countDocuments; Mongo'yu boğmamak için gruplar halinde çalışır.
+   */
+  async listCompaniesActivity(date?: string): Promise<CompanyActivityCounts[]> {
+    const targetDate = date || format(new Date(), "yyyy-MM-dd");
+    const companies = await this.repository.findAllCompanies();
+    const ids = companies.map((c) => c._id!.toString());
+
+    const results: CompanyActivityCounts[] = [];
+    const BATCH = 20;
+    for (let i = 0; i < ids.length; i += BATCH) {
+      const batch = await Promise.all(
+        ids.slice(i, i + BATCH).map((id) => this.repository.countDailyActivity(id, targetDate)),
+      );
+      results.push(...batch);
+    }
+    return results;
   }
 
   async promoteToAdmin(companyId: string, userId: string): Promise<void> {
