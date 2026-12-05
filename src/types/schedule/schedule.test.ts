@@ -21,18 +21,28 @@ describe("Schedule Validation Tests", () => {
       taskMetaSchema.parse({
         name: "Perde Montajı",
         description: "Salon pencereleri montajı",
+        createdAt: Timestamp.now(),
       })
     ).not.toThrow();
 
     expect(() =>
       taskMetaSchema.parse({
         name: "Ölçü Alma",
+        createdAt: Timestamp.now(),
       })
     ).not.toThrow();
+
+    // createdAt zorunlu (sunucu oluştururken atar)
+    expect(() =>
+      taskMetaSchema.parse({
+        name: "Ölçü Alma",
+      })
+    ).toThrow();
 
     expect(() =>
       taskMetaSchema.parse({
         name: "",
+        createdAt: Timestamp.now(),
       })
     ).toThrow();
   });
