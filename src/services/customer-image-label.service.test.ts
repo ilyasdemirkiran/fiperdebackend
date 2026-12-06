@@ -82,4 +82,48 @@ describe("CustomerImageLabelService Unit Tests", () => {
       expect(mockLabelRepo.deleteWithTransaction).toHaveBeenCalledWith(companyId, labelId);
     });
   });
+
+  describe("label name uniqueness", () => {
+    const existing = [
+      { _id: new ObjectId("6a0000000000000000000001"), name: "Modern Çizgili" },
+      { _id: new ObjectId("6a0000000000000000000002"), name: "Keten" },
+    ];
+
+    it("rejects a label whose name only differs by case or spacing", async () => {
+      (mockLabelRepo.findAll as any).mockResolvedValue(existing);
+
+      await expect(labelService.createLabel(companyId, "  modern   çİZGİLİ ")).rejects.toMatchObject({
+        statusCode: 409,
+        code: "LABEL_EXISTS",
+      });
+      expect(mockLabelRepo.create).not.toHaveBeenCalled();
+    });
+
+    it("rejects a blank name", async () => {
+      (mockLabelRepo.findAll as any).mockResolvedValue(existing);
+
+      await expect(labelService.createLabel(companyId, "   ")).rejects.toMatchObject({ statusCode: 400 });
+    });
+
+    it("stores the trimmed name of a new label", async () => {
+      (mockLabelRepo.findAll as any).mockResolvedValue(existing);
+      (mockLabelRepo.create as any).mockImplementation((_cid: string, label: any) => Promise.resolve(label));
+
+      const created = await labelService.createLabel(companyId, "  Blackout  Fon ");
+      expect(created.name).toBe("Blackout Fon");
+    });
+
+    it("lets a label keep its own name on update but not take another label's", async () => {
+      (mockLabelRepo.findAll as any).mockResolvedValue(existing);
+      (mockLabelRepo.exists as any).mockResolvedValue(true);
+      (mockLabelRepo.update as any).mockImplementation((_c: string, _id: string, u: any) => Promise.resolve(u));
+
+      await labelService.updateLabel(companyId, "6a0000000000000000000002", "KETEN");
+      expect(mockLabelRepo.update).toHaveBeenCalled();
+
+      await expect(
+        labelService.updateLabel(companyId, "6a0000000000000000000002", "modern çizgili")
+      ).rejects.toMatchObject({ statusCode: 409, code: "LABEL_EXISTS" });
+    });
+  });
 });
