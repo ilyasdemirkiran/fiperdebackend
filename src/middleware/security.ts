@@ -109,6 +109,23 @@ setInterval(() => {
 }, 5 * 60 * 1000);
 
 /**
+ * İstemci IP'si. nginx `X-Real-IP`'yi bağlantı adresiyle ($remote_addr) ezer, istemci değiştiremez.
+ * `X-Forwarded-For`'un İLK değeri istemcinin yazdığı başlıktan gelir; her istekte farklı yazılarak
+ * hız sınırı atlatılabiliyordu. Yedek olarak zincirin SON değeri (nginx'in eklediği) kullanılır.
+ */
+export function clientIp(c: Context): string {
+  const realIp = c.req.header("x-real-ip")?.trim();
+  if (realIp) return realIp;
+  const forwarded = c.req.header("x-forwarded-for")?.split(",").map((s) => s.trim()).filter(Boolean);
+  return forwarded?.at(-1) || "unknown";
+}
+
+/** Testler için: sayaçları sıfırlar */
+export function resetRateLimits() {
+  rateLimitStore.clear();
+}
+
+/**
  * Rate limiter middleware — limits requests per IP to MAX_REQUESTS per minute.
  * Returns 429 if rate limit is exceeded.
  */
@@ -121,10 +138,7 @@ export const rateLimiter = async (c: Context, next: Next) => {
     return;
   }
 
-  const ip =
-    c.req.header("x-forwarded-for")?.split(",")[0]?.trim() ||
-    c.req.header("x-real-ip") ||
-    "unknown";
+  const ip = clientIp(c);
 
   const now = Date.now();
   let entry = rateLimitStore.get(ip);
