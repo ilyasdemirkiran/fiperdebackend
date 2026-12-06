@@ -10,6 +10,7 @@ import type { CompanyInvite } from "@/types/company/company_invite";
 import type { FIUser } from "@/types/user/fi_user";
 import { isAdmin } from "@/types/user/fi_user";
 import { logger } from "@/utils/logger";
+import { normalizePhoneNumber } from "@/types/phone_number";
 import { ObjectId } from "mongodb";
 
 export class CompanyService {
@@ -73,8 +74,15 @@ export class CompanyService {
   async inviteUser(
     inviterId: string,
     companyId: string,
-    phone: string
+    rawPhone: string
   ): Promise<CompanyInvite> {
+    // Kayıt ve davet eşleşmesi E.164 ile yapılır ("+905321234567"); "+90532 123 45 67" gibi
+    // biçimli girdi saklanırsa üyelik kontrolü atlanır ve davet kayıtta hiç bulunmaz.
+    const phone = normalizePhoneNumber(rawPhone);
+    if (!phone) {
+      throw new AppError(400, "Invalid phone number", "INVALID_PHONE_NUMBER");
+    }
+
     const inviter = await this.userRepo.findById(inviterId);
     if (!inviter) {
       throw new AppError(404, "Inviter not found");
@@ -89,13 +97,13 @@ export class CompanyService {
     // Check if already invited (pending)
     const existingInvite = await this.inviteRepo.findPendingByPhoneAndCompany(phone, companyId);
     if (existingInvite) {
-      throw new AppError(400, "User already invited");
+      throw new AppError(400, "User already invited", "ALREADY_INVITED");
     }
 
     // Check if user exists to fill invitedUserId
     const invitedUser = await this.userRepo.findByPhoneNumber(phone);
     if (invitedUser && invitedUser.companyId) {
-      throw new AppError(400, "User is already in a company");
+      throw new AppError(400, "User is already in a company", "ALREADY_IN_COMPANY");
     }
 
     const inviteData: Omit<CompanyInvite, "_id"> = {

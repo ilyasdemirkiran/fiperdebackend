@@ -258,6 +258,55 @@ describe("CompanyService Unit Tests", () => {
     });
   });
 
+  describe("inviteUser phone normalization", () => {
+    const inviter: FIUser = {
+      _id: "admin-1",
+      phoneNumber: "+905551111111",
+      name: "Admin",
+      surname: "One",
+      role: "admin",
+      companyId: "comp-1",
+      createdAt: Timestamp.now(),
+    };
+
+    it("stores and looks up the invite by the E.164 number, whatever the input format", async () => {
+      (mockUserRepo.findById as any).mockResolvedValue(inviter);
+      (mockInviteRepo.findPendingByPhoneAndCompany as any).mockResolvedValue(null);
+      (mockUserRepo.findByPhoneNumber as any).mockResolvedValue(null);
+      (mockInviteRepo.create as any).mockImplementation(async (data: any) => ({ _id: new ObjectId(), ...data }));
+
+      for (const input of ["0532 123 45 67", "532 123 45 67", "+90 (532) 123-45-67", "+90532 123 45 67"]) {
+        const invite = await companyService.inviteUser("admin-1", "comp-1", input);
+        expect(invite.invitedPhoneNumber).toBe("+905321234567");
+        expect(mockInviteRepo.findPendingByPhoneAndCompany).toHaveBeenLastCalledWith("+905321234567", "comp-1");
+        expect(mockUserRepo.findByPhoneNumber).toHaveBeenLastCalledWith("+905321234567");
+      }
+    });
+
+    it("finds a member typed with spaces and refuses to invite them again", async () => {
+      (mockUserRepo.findById as any).mockResolvedValue(inviter);
+      (mockInviteRepo.findPendingByPhoneAndCompany as any).mockResolvedValue(null);
+      (mockUserRepo.findByPhoneNumber as any).mockImplementation(async (phone: string) =>
+        phone === "+905067512584" ? { _id: "member-1", phoneNumber: phone, companyId: "comp-1" } : null,
+      );
+
+      await expect(companyService.inviteUser("admin-1", "comp-1", "506 751 25 84")).rejects.toMatchObject({
+        statusCode: 400,
+        code: "ALREADY_IN_COMPANY",
+      });
+      expect(mockInviteRepo.create).not.toHaveBeenCalled();
+    });
+
+    it("rejects a number that cannot be normalized before touching the database", async () => {
+      await expect(companyService.inviteUser("admin-1", "comp-1", "abcdefghijk")).rejects.toMatchObject({
+        statusCode: 400,
+        code: "INVALID_PHONE_NUMBER",
+      });
+      expect(mockUserRepo.findById).not.toHaveBeenCalled();
+      expect(mockInviteRepo.create).not.toHaveBeenCalled();
+    });
+  });
+
   describe("respondToInvite", () => {
     it("should throw AppError(404) if invite is not found", async () => {
       (mockInviteRepo.findById as any).mockResolvedValue(null);
