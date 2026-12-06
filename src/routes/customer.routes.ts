@@ -3,7 +3,7 @@ import type {Env} from "@/types/hono";
 import {CustomerService} from "@/services/customer.service";
 import {paginatedResponse, successResponse} from "@/utils/response";
 import {listCustomersQuerySchema} from "@/types/customer/customer";
-import {authMiddleware} from "@/middleware/auth";
+import {authMiddleware, requireCompany} from "@/middleware/auth";
 import {toResponse, toResponseArray} from "@/utils/response-transformer";
 
 export const customerRoutes = new Hono<Env>();
@@ -19,7 +19,7 @@ function getCustomerService(): CustomerService {
 }
 
 // Apply auth middleware to all customer routes
-customerRoutes.use("*", authMiddleware);
+customerRoutes.use("*", authMiddleware, requireCompany);
 
 // GET /api/customers - List all customers
 customerRoutes.get("/", async (c) => {

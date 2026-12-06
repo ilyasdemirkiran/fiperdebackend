@@ -3,7 +3,7 @@ import type {Env} from "@/types/hono";
 import {DayScheduleService} from "@/services/day-schedule.service";
 import {TaskMetaService} from "@/services/task-meta.service";
 import {successResponse} from "@/utils/response";
-import {authMiddleware} from "@/middleware/auth";
+import {authMiddleware, requireCompany} from "@/middleware/auth";
 import {toResponse, toResponseArray} from "@/utils/response-transformer";
 import {
   bindTaskCustomerInputSchema,
@@ -39,7 +39,7 @@ function getTaskMetaService(): TaskMetaService {
 }
 
 // Apply auth middleware to all schedule routes
-scheduleRoutes.use("*", authMiddleware);
+scheduleRoutes.use("*", authMiddleware, requireCompany);
 
 // ==========================================
 // 1. Task Meta Endpoints (CRU - No Delete)

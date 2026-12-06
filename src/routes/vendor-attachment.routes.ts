@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import type { Env } from "@/types/hono";
 import { type UploadAttachmentInput, VendorAttachmentService } from "@/services/vendor-attachment.service";
 import { successResponse } from "@/utils/response";
-import { authMiddleware } from "@/middleware/auth";
+import {authMiddleware, requireCompany} from "@/middleware/auth";
 import { Binary } from "mongodb";
 
 export const vendorAttachmentRoutes = new Hono<Env>();
@@ -17,7 +17,7 @@ function getService(): VendorAttachmentService {
 }
 
 // Apply auth middleware
-vendorAttachmentRoutes.use("*", authMiddleware);
+vendorAttachmentRoutes.use("*", authMiddleware, requireCompany);
 
 // GET /api/vendors/:vendorId/attachments - List attachments for vendor (metadata only)
 vendorAttachmentRoutes.get("/:vendorId/attachments", async (c) => {

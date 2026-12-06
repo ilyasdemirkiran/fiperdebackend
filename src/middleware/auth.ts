@@ -22,7 +22,8 @@ export const authMiddleware = createMiddleware<Env>(async (c, next) => {
   try {
     ({sub: userId, tv: tokenVersion} = await verifyAuthToken(authHeader.substring(7)));
   } catch (error) {
-    logger.warn("JWT verification failed", {error: (error as Error)?.message});
+    // Mesaj token'ın kendisini içerir (hono/jwt); loga yalnızca hata türü yazılır
+    logger.warn("JWT verification failed", {error: (error as Error)?.name});
     return c.json(unauthorized("Invalid or expired token"), 401);
   }
 
@@ -44,5 +45,21 @@ export const authMiddleware = createMiddleware<Env>(async (c, next) => {
   setLogContext("companyId", user.companyId);
   setLogContext("userId", user._id);
 
+  await next();
+});
+
+/**
+ * Firma kapsamlı uçlar için (authMiddleware'den sonra). Firmadan çıkarılan / firması olmayan kullanıcının
+ * token'ı hâlâ geçerlidir; bu kontrol olmazsa `user.companyId!` undefined olur ve tüm firmasız kullanıcılar
+ * ortak "fi_undefined" veritabanını paylaşırdı.
+ */
+export const requireCompany = createMiddleware<Env>(async (c, next) => {
+  const user = c.get("user");
+  if (!user?.companyId) {
+    return c.json(
+      {success: false, error: {message: "User does not belong to a company", code: 403, reason: "COMPANY_REQUIRED"}},
+      403,
+    );
+  }
   await next();
 });

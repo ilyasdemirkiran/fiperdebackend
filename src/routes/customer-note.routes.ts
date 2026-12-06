@@ -2,7 +2,7 @@ import {Hono} from "hono";
 import type {Env} from "@/types/hono";
 import {CustomerNoteService} from "@/services/customer-note.service";
 import {successResponse} from "@/utils/response";
-import {authMiddleware} from "@/middleware/auth";
+import {authMiddleware, requireCompany} from "@/middleware/auth";
 import {z} from "zod";
 import {toResponse, toResponseArray} from "@/utils/response-transformer";
 
@@ -18,7 +18,7 @@ function getService(): CustomerNoteService {
 }
 
 // Apply auth middleware to all customer note routes
-customerNoteRoutes.use("*", authMiddleware);
+customerNoteRoutes.use("*", authMiddleware, requireCompany);
 
 const createNoteBodySchema = z.object({
   note: z.string().min(1, "Not içeriği boş olamaz"),

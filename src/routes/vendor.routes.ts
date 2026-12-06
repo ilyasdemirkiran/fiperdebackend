@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import type { Env } from "@/types/hono";
 import { VendorService } from "@/services/vendor.service";
 import { successResponse } from "@/utils/response";
-import { authMiddleware } from "@/middleware/auth";
+import {authMiddleware, requireCompany} from "@/middleware/auth";
 import { z } from "zod";
 import { phoneNumberSchema } from "@/types/phone_number";
 
@@ -18,7 +18,7 @@ function getService(): VendorService {
 }
 
 // Apply auth middleware
-vendorRoutes.use("*", authMiddleware);
+vendorRoutes.use("*", authMiddleware, requireCompany);
 
 // Input schemas
 const createVendorSchema = z.object({

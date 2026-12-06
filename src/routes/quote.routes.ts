@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import type { Env } from "@/types/hono";
 import { QuoteService } from "@/services/quote.service";
 import { successResponse } from "@/utils/response";
-import { authMiddleware } from "@/middleware/auth";
+import {authMiddleware, requireCompany} from "@/middleware/auth";
 import {
   addCustomItemSchema,
   addItemsToRoomSchema,
@@ -44,7 +44,7 @@ function getCurrencyService() {
 }
 
 // Apply auth middleware
-quoteRoutes.use("*", authMiddleware);
+quoteRoutes.use("*", authMiddleware, requireCompany);
 
 // ─── Static routes (MUST come before /:id) ──────────────────────────────────
 

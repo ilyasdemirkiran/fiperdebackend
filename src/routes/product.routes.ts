@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import { type Env } from "@/types/hono";
 import { ProductService } from "@/services/product.service";
 import { successResponse } from "@/utils/response";
-import { authMiddleware } from "@/middleware/auth";
+import {authMiddleware, requireCompany} from "@/middleware/auth";
 import { z } from "zod";
 import { currencySchema } from "@/types/currency";
 import { isEmpty } from "es-toolkit/compat";
@@ -19,7 +19,7 @@ function getService(): ProductService {
 }
 
 // Apply auth middleware
-productRoutes.use("*", authMiddleware);
+productRoutes.use("*", authMiddleware, requireCompany);
 
 // Input schemas
 const createProductSchema = z.object({

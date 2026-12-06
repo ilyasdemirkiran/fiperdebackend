@@ -2,7 +2,7 @@ import {Hono} from "hono";
 import type {Env} from "@/types/hono";
 import {CustomerImageService, type UploadImageInput} from "@/services/customer-image.service";
 import {successResponse} from "@/utils/response";
-import {authMiddleware} from "@/middleware/auth";
+import {authMiddleware, requireCompany} from "@/middleware/auth";
 import {toResponse, toResponseArray} from "@/utils/response-transformer";
 import {z} from "zod";
 import type {CustomerImageMetadata} from "@/types/customer/image/customer_image";
@@ -19,7 +19,7 @@ function getService(): CustomerImageService {
 }
 
 // Apply auth middleware
-customerImageRoutes.use("*", authMiddleware);
+customerImageRoutes.use("*", authMiddleware, requireCompany);
 
 // GET /api/customers/images - List all images (no customerId filter)
 // ?limit=30&cursor=... → { items, nextCursor } (galeri sayfalama). Parametresiz: eski davranış, tüm liste.

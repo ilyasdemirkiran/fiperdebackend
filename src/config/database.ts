@@ -1,5 +1,11 @@
 import { Db, GridFSBucket, MongoClient } from "mongodb";
 import { getMongoUri } from "./env";
+import { AppError } from "@/middleware/error-handler";
+
+/** Tenant veritabanı adı olarak güvenli firma kimliği: boş, "undefined"/"null" ya da özel karakterli değil */
+export function isValidCompanyId(companyId: unknown): companyId is string {
+  return typeof companyId === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(companyId) && companyId !== "undefined" && companyId !== "null";
+}
 
 let client: MongoClient | null = null;
 const dbCache: Map<string, Db> = new Map();
@@ -40,6 +46,11 @@ export async function connectDatabase() {
 export function getDatabaseForCompany(companyId: string): Db {
   if (!client) {
     throw new Error("Database not connected. Call connectDatabase() first.");
+  }
+
+  // Firmasız çağrı ortak "fi_undefined" veritabanına düşmesin (tenant izolasyonu)
+  if (!isValidCompanyId(companyId)) {
+    throw new AppError(403, "User does not belong to a company", "COMPANY_REQUIRED");
   }
 
   const dbName = `fi_${companyId}`;
