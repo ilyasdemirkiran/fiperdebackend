@@ -53,6 +53,31 @@ export const errorHandler: ErrorHandler = (error, c) => {
     );
   }
 
+  // Geçersiz kimlik (new ObjectId("abc")): 500 yerine istemci hatası
+  if (error?.name === "BSONError") {
+    logger.warn("Invalid id", {message: error.message});
+    return c.json(
+      {
+        success: false,
+        error: {message: "Invalid id", code: 400, reason: "INVALID_ID"},
+      },
+      400
+    );
+  }
+
+  // Bozuk JSON gövdesi: istemci hatası. ("Unrecognized token" mesajı aşağıdaki kimlik dalına düşüp
+  // 401 dönerse uygulama oturumu kapatıyordu.)
+  if (error instanceof SyntaxError) {
+    logger.warn("Invalid JSON body", {message: error.message});
+    return c.json(
+      {
+        success: false,
+        error: {message: "Invalid JSON body", code: 400, reason: "INVALID_JSON"},
+      },
+      400
+    );
+  }
+
   // Authentication errors
   if (error.message?.includes("Authentication") || error.message?.includes("token")) {
     logger.error("Authentication error", error);
