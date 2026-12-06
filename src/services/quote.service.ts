@@ -673,7 +673,14 @@ export class QuoteService {
     return updated!;
   }
 
+  /**
+   * Yalnızca taslak düzenlenebilir. Onaya gönderilen teklif kilitlidir (arayüz de böyle gösterir):
+   * aksi halde onaylayan kişi, gönderilenden farklı içerikte bir teklifi onaylamış olur.
+   */
   private ensureEditable(quote: Quote) {
+    if (quote.status === "sent_for_approval") {
+      throw new AppError(400, "Quotes sent for approval are locked and cannot be edited.", "READ_ONLY_ERROR");
+    }
     if (quote.status === "approved" || quote.status === "denied") {
       throw new AppError(400, "Approved or Denied quotes cannot be edited.", "READ_ONLY_ERROR");
     }

@@ -114,6 +114,39 @@ describe("QuoteService Unit Tests", () => {
         new AppError(400, "Approved or Denied quotes cannot be edited.", "READ_ONLY_ERROR")
       );
     });
+
+    it("locks a quote while it waits for approval", async () => {
+      const room = { id: "room-1", name: "Salon", items: [], total: 0, totalVat: 0, totalWithVat: 0 };
+      const pendingQuote: Quote = {
+        _id: new ObjectId(),
+        companyId,
+        quoteNumber: "QT-2026-0002",
+        creatorId: "user-1",
+        currency: "TRY",
+        conversions: { TRY: 1, USD: 35, EUR: 38 },
+        rooms: [room as any],
+        status: "sent_for_approval",
+        total: 1000,
+        discountPercent: 0,
+        totalAfterDiscount: 1000,
+        createdAt: Timestamp.now(),
+      };
+      (mockQuoteRepo.findById as any).mockResolvedValue(pendingQuote);
+
+      const attempts = [
+        () => quoteService.addRoom(companyId, quoteId, "Mutfak"),
+        () => quoteService.deleteRoom(companyId, quoteId, "room-1"),
+        () => quoteService.updateRoomName(companyId, quoteId, "room-1", "Yatak Odası"),
+        () => quoteService.updateQuoteConversions(companyId, quoteId, { USD: 1 }),
+        () => quoteService.updateQuoteCurrency(companyId, quoteId, "USD"),
+        () => quoteService.updateQuoteCustomer(companyId, quoteId, {}),
+        () => quoteService.submitForApproval(companyId, quoteId),
+      ];
+      for (const attempt of attempts) {
+        await expect(attempt()).rejects.toMatchObject({ statusCode: 400, code: "READ_ONLY_ERROR" });
+      }
+      expect(mockQuoteRepo.update).not.toHaveBeenCalled();
+    });
   });
 
   describe("updateQuoteCustomer", () => {
