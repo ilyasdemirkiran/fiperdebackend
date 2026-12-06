@@ -20,6 +20,10 @@ export class SubscriptionService {
     const subscriptionFromDb = await this.getSubscription(subscription.companyId);
 
     if (subscriptionFromDb) {
+      // PayTR aynı ödeme için bildirimi tekrar gönderebilir: aynı sipariş zaten işlendiyse sessizce geç
+      if (subscriptionFromDb.paytrMerchantOid === subscription.paytrMerchantOid) {
+        return;
+      }
       throw new AppError(400, "Subscription already exists", "SUBSCRIPTION_EXISTS")
     } else {
       const plan: SubscriptionPlan = subscription.paytrPaymentAmount > 200000 ? "yearly" : "monthly";

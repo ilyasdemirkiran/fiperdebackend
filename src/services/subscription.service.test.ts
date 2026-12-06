@@ -41,6 +41,22 @@ describe("SubscriptionService Unit Tests", () => {
       expect(mockSubscriptionRepo.create).not.toHaveBeenCalled();
     });
 
+    it("is idempotent when PayTR repeats the callback for the already processed order", async () => {
+      (mockSubscriptionRepo.findByCompanyId as any).mockResolvedValue({
+        companyId,
+        status: "active",
+        paytrMerchantOid: "oid-dup",
+      });
+
+      await subscriptionService.renewSubscription({
+        companyId,
+        paytrMerchantOid: "oid-dup",
+        paytrPaymentAmount: 180000,
+      });
+
+      expect(mockSubscriptionRepo.create).not.toHaveBeenCalled();
+    });
+
     it("should create monthly subscription (30 days) when amount <= 200000", async () => {
       (mockSubscriptionRepo.findByCompanyId as any).mockResolvedValue(null);
       (mockSubscriptionRepo.create as any).mockResolvedValue(undefined);

@@ -11,6 +11,7 @@ import type {FIUser} from "@/types/user/fi_user";
 import {AppError} from "@/middleware/error-handler";
 import {subscriptionPlanSchema} from "@/types/subscription/subscription";
 import {env} from "@/config/env";
+import {logger} from "@/utils/logger";
 
 // This is a helper class to generate merchant OID. Sipariş numarası üretiyoruz bununla tek amacımız o.
 class MerchantOIDGenerator {
@@ -147,11 +148,25 @@ payTRPublicRoutes.post("/callback", async (c) => {
   const companyId = merchantOIDGenerator.getCompanyId(callback.merchant_oid);
 
   if (callback.status === "success") {
-    await subscriptionService.renewSubscription({
-      companyId,
-      paytrMerchantOid: callback.merchant_oid,
-      paytrPaymentAmount: Number(callback.payment_amount),
-    });
+    try {
+      await subscriptionService.renewSubscription({
+        companyId,
+        paytrMerchantOid: callback.merchant_oid,
+        paytrPaymentAmount: Number(callback.payment_amount),
+      });
+    } catch (error) {
+      // "OK" dönülmezse PayTR bildirimi tekrar tekrar gönderir. Aboneliği zaten olan firmanın ikinci ödemesi
+      // elle incelenmeli (iade): kayda geçir ve bildirimi kabul et.
+      if (error instanceof AppError && error.code === "SUBSCRIPTION_EXISTS") {
+        logger.error("PayTR payment for a company that already has a subscription", {
+          companyId,
+          merchantOid: callback.merchant_oid,
+          paymentAmount: callback.payment_amount,
+        });
+        return c.text("OK");
+      }
+      throw error;
+    }
   }
 
   return c.text("OK");
