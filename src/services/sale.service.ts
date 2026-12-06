@@ -8,6 +8,9 @@ import type {UserRole} from "@/types/user/fi_user";
 import {isAdmin} from "@/types/user/fi_user";
 import {ObjectId} from "mongodb";
 
+/** Tutarları kuruş cinsinden karşılaştırır (kayan nokta artıkları yüzünden 0.1 + 0.2 > 0.3 olmasın) */
+const toCents = (amount: number) => Math.round(amount * 100);
+
 export class SaleService {
   private repository: SaleRepository;
 
@@ -18,6 +21,26 @@ export class SaleService {
   private assertAdmin(role: UserRole): void {
     if (!isAdmin(role)) {
       throw new AppError(403, "Only admin users can perform this operation", "FORBIDDEN");
+    }
+  }
+
+  /**
+   * Tahsilat satışın para biriminde olmalı: toplamlar ve müşteri borcu para birimi bazında hesaplanır,
+   * farklı birimdeki tutar aynı toplama eklenirse borç yanlış çıkar.
+   */
+  private assertSaleCurrency(sale: Sale, currency: string | undefined): void {
+    if (currency !== undefined && currency !== sale.currency) {
+      throw new AppError(400, "Payment currency must match the sale currency", "CURRENCY_MISMATCH");
+    }
+  }
+
+  /**
+   * Ödenen toplam satış tutarını aşamaz. Aşarsa kalan negatif olur ve müşteri borcu (para birimi bazında
+   * satışların toplamı) başka bir satıştaki gerçek borcu siler.
+   */
+  private assertPaidWithinTotal(totalAmount: number, totalPaid: number): void {
+    if (toCents(totalPaid) > toCents(totalAmount)) {
+      throw new AppError(400, "Payment exceeds the remaining amount of the sale", "PAYMENT_EXCEEDS_REMAINING");
     }
   }
 
@@ -80,6 +103,13 @@ export class SaleService {
       throw new AppError(404, "Sale not found", "SALE_NOT_FOUND");
     }
 
+    if (updates.totalAmount !== undefined && toCents(updates.totalAmount) < toCents(sale.totalPaidAmount)) {
+      throw new AppError(400, "Sale total cannot be lower than the amount already paid", "TOTAL_BELOW_PAID");
+    }
+    if (updates.currency !== undefined && updates.currency !== sale.currency && sale.logs.length > 0) {
+      throw new AppError(400, "Currency of a sale with payments cannot be changed", "CURRENCY_LOCKED");
+    }
+
     // If totalAmount changed, recalculate status
     if (updates.totalAmount !== undefined) {
       const newStatus = sale.totalPaidAmount >= updates.totalAmount ? "completed" : "pending";
@@ -129,7 +159,8 @@ export class SaleService {
     }
 
     const validatedInput = addPaymentLogSchema.parse(input);
-    console.log('validatedInput', validatedInput);
+    this.assertSaleCurrency(sale, validatedInput.currency);
+    this.assertPaidWithinTotal(sale.totalAmount, sale.totalPaidAmount + validatedInput.amount);
 
     // Generate _id manually for subdocument
     const paymentLog: PaymentLog = {
@@ -173,6 +204,11 @@ export class SaleService {
     const log = sale.logs.find((l) => l._id?.toString() === logId);
     if (!log) {
       throw new AppError(404, "Payment log not found", "PAYMENT_LOG_NOT_FOUND");
+    }
+
+    this.assertSaleCurrency(sale, input.currency);
+    if (input.amount !== undefined) {
+      this.assertPaidWithinTotal(sale.totalAmount, sale.totalPaidAmount - log.amount + input.amount);
     }
 
     const updated = await this.repository.updatePaymentLog(companyId, saleId, logId, input);

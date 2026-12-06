@@ -178,4 +178,111 @@ describe("SaleService Unit Tests", () => {
       expect(result.logs.length).toBe(1);
     });
   });
+
+  describe("Payment limits and currency", () => {
+    const logId = new ObjectId();
+    const makeSale = (overrides: Partial<Sale> = {}): Sale => ({
+      _id: new ObjectId(),
+      customerId,
+      createdByUserId: "u1",
+      createdByUserName: "Admin",
+      totalAmount: 12500,
+      totalPaidAmount: 2500,
+      currency: "TRY",
+      status: "pending",
+      createdAt: Timestamp.now(),
+      logs: [
+        {
+          _id: logId,
+          saleId,
+          customerId,
+          createdByUserId: "u1",
+          createdByUserName: "Admin",
+          amount: 2500,
+          currency: "TRY",
+          paymentType: "cash",
+          paymentDate: Timestamp.now(),
+          createdAt: Timestamp.now(),
+        } as any,
+      ],
+      ...overrides,
+    });
+
+    it("rejects a payment larger than the remaining amount", async () => {
+      (mockSaleRepo.findById as any).mockResolvedValue(makeSale());
+
+      await expect(
+        saleService.addPaymentLog(companyId, saleId, "admin-1", "Admin", "admin", {
+          amount: 10000.01,
+          currency: "TRY",
+          paymentType: "cash",
+        })
+      ).rejects.toMatchObject({statusCode: 400, code: "PAYMENT_EXCEEDS_REMAINING"});
+      expect(mockSaleRepo.addPaymentLog).not.toHaveBeenCalled();
+    });
+
+    it("accepts a payment that exactly settles the sale (cent precision)", async () => {
+      (mockSaleRepo.findById as any).mockResolvedValue(makeSale({totalAmount: 0.3, totalPaidAmount: 0.1, logs: []}));
+      (mockSaleRepo.addPaymentLog as any).mockResolvedValue(makeSale());
+
+      await saleService.addPaymentLog(companyId, saleId, "admin-1", "Admin", "admin", {
+        amount: 0.2,
+        currency: "TRY",
+        paymentType: "cash",
+      });
+      expect(mockSaleRepo.addPaymentLog).toHaveBeenCalled();
+    });
+
+    it("rejects a payment in another currency than the sale", async () => {
+      (mockSaleRepo.findById as any).mockResolvedValue(makeSale());
+
+      await expect(
+        saleService.addPaymentLog(companyId, saleId, "admin-1", "Admin", "admin", {
+          amount: 100,
+          currency: "USD",
+          paymentType: "cash",
+        })
+      ).rejects.toMatchObject({statusCode: 400, code: "CURRENCY_MISMATCH"});
+    });
+
+    it("lets a payment be edited up to the remaining amount plus its own amount", async () => {
+      (mockSaleRepo.findById as any).mockResolvedValue(makeSale());
+      (mockSaleRepo.updatePaymentLog as any).mockResolvedValue(makeSale());
+
+      await saleService.updatePaymentLog(companyId, saleId, logId.toString(), "admin", {amount: 12500});
+      expect(mockSaleRepo.updatePaymentLog).toHaveBeenCalled();
+
+      await expect(
+        saleService.updatePaymentLog(companyId, saleId, logId.toString(), "admin", {amount: 12500.5})
+      ).rejects.toMatchObject({statusCode: 400, code: "PAYMENT_EXCEEDS_REMAINING"});
+    });
+
+    it("rejects lowering the sale total below what is already paid", async () => {
+      (mockSaleRepo.findById as any).mockResolvedValue(makeSale());
+
+      await expect(saleService.updateSale(companyId, saleId, "admin", {totalAmount: 2000})).rejects.toMatchObject({
+        statusCode: 400,
+        code: "TOTAL_BELOW_PAID",
+      });
+      expect(mockSaleRepo.update).not.toHaveBeenCalled();
+    });
+
+    it("rejects changing the currency of a sale that has payments", async () => {
+      (mockSaleRepo.findById as any).mockResolvedValue(makeSale());
+
+      await expect(saleService.updateSale(companyId, saleId, "admin", {currency: "USD"})).rejects.toMatchObject({
+        statusCode: 400,
+        code: "CURRENCY_LOCKED",
+      });
+    });
+
+    it("allows changing the currency while the sale has no payments", async () => {
+      const sale = makeSale({totalPaidAmount: 0, logs: []});
+      (mockSaleRepo.findById as any).mockResolvedValue(sale);
+      (mockSaleRepo.update as any).mockResolvedValue({...sale, currency: "USD"});
+
+      const result = await saleService.updateSale(companyId, saleId, "admin", {currency: "USD"});
+      expect(result.currency).toBe("USD");
+    });
+  });
 });
