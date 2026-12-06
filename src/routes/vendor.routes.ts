@@ -5,6 +5,7 @@ import { successResponse } from "@/utils/response";
 import {authMiddleware, requireCompany} from "@/middleware/auth";
 import { z } from "zod";
 import { phoneNumberSchema } from "@/types/phone_number";
+import {fileResponseHeaders} from "@/utils/file-response";
 
 export const vendorRoutes = new Hono<Env>();
 
@@ -74,9 +75,8 @@ vendorRoutes.get("/:id/document", async (c) => {
 
   return new Response(result.buffer, {
     headers: {
-      "Content-Type": result.metadata.mimeType,
+      ...fileResponseHeaders(result.metadata.mimeType, result.metadata.filename, "attachment"),
       "Content-Length": result.metadata.size.toString(),
-      "Content-Disposition": `attachment; filename*=UTF-8''${encodeURIComponent(result.metadata.filename)}`,
       "Access-Control-Allow-Origin": "*",
       "Access-Control-Allow-Methods": "GET, OPTIONS",
       "Access-Control-Allow-Headers": "Content-Type, Authorization",

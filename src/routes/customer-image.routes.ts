@@ -6,6 +6,7 @@ import {authMiddleware, requireCompany} from "@/middleware/auth";
 import {toResponse, toResponseArray} from "@/utils/response-transformer";
 import {z} from "zod";
 import type {CustomerImageMetadata} from "@/types/customer/image/customer_image";
+import {fileResponseHeaders} from "@/utils/file-response";
 
 export const customerImageRoutes = new Hono<Env>();
 
@@ -50,9 +51,8 @@ customerImageRoutes.get("/images/:imageId/download", async (c) => {
 
   return new Response(buffer, {
     headers: {
-      "Content-Type": metadata.mimeType,
+      ...fileResponseHeaders(metadata.mimeType, metadata.filename, "attachment"),
       "Content-Length": metadata.size.toString(),
-      "Content-Disposition": `attachment; filename*=UTF-8''${encodeURIComponent(metadata.filename)}`,
       "Access-Control-Allow-Origin": "*",
       "Access-Control-Allow-Methods": "GET, OPTIONS",
       "Access-Control-Allow-Headers": "Content-Type, Authorization",
@@ -69,7 +69,7 @@ customerImageRoutes.get("/images/:imageId/thumbnail", async (c) => {
 
   return new Response(buffer, {
     headers: {
-      "Content-Type": mimeType,
+      ...fileResponseHeaders(mimeType, null),
       "Content-Length": buffer.length.toString(),
       // Görsel içeriği değişmez (yeni yükleme = yeni kimlik)
       "Cache-Control": "private, max-age=31536000, immutable",

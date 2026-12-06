@@ -4,6 +4,8 @@ import { type UploadAttachmentInput, VendorAttachmentService } from "@/services/
 import { successResponse } from "@/utils/response";
 import {authMiddleware, requireCompany} from "@/middleware/auth";
 import { Binary } from "mongodb";
+import { signAttachmentLink } from "@/utils/attachment-link";
+import { fileResponseHeaders } from "@/utils/file-response";
 
 export const vendorAttachmentRoutes = new Hono<Env>();
 
@@ -39,6 +41,18 @@ vendorAttachmentRoutes.get("/:vendorId/attachments/:attachmentId", async (c) => 
   return c.json(successResponse(attachment));
 });
 
+// GET /api/vendors/:vendorId/attachments/:attachmentId/public-link - Office görüntüleyici için süreli imzalı bağlantı
+vendorAttachmentRoutes.get("/:vendorId/attachments/:attachmentId/public-link", async (c) => {
+  const user = c.get("user");
+  const attachmentId = c.req.param("attachmentId");
+
+  // Dosya bu firmanın değilse 404 (başka firmanın dosyasına bağlantı üretilemez)
+  await getService().getAttachmentMetadata(attachmentId, user.companyId!);
+  const {token, expiresAt} = await signAttachmentLink(attachmentId, user.companyId!);
+
+  return c.json(successResponse({path: `/public/attachments/${attachmentId}?t=${encodeURIComponent(token)}`, expiresAt}));
+});
+
 // GET /api/vendors/:vendorId/attachments/:attachmentId/preview - Preview file (raw)
 vendorAttachmentRoutes.get("/:vendorId/attachments/:attachmentId/preview", async (c) => {
   const user = c.get("user");
@@ -52,9 +66,8 @@ vendorAttachmentRoutes.get("/:vendorId/attachments/:attachmentId/preview", async
 
   return new Response(buffer, {
     headers: {
-      "Content-Type": mimeType,
+      ...fileResponseHeaders(mimeType, filename, "inline"),
       "Content-Length": buffer.length.toString(),
-      "Content-Disposition": `inline; filename*=UTF-8''${encodeURIComponent(filename)}`,
       "Access-Control-Allow-Origin": "*",
       "Access-Control-Allow-Methods": "GET, OPTIONS",
       "Access-Control-Allow-Headers": "Content-Type, Authorization",
@@ -72,9 +85,8 @@ vendorAttachmentRoutes.get("/:vendorId/attachments/:attachmentId/download", asyn
   const buffer = (attachment.data as Binary).buffer;
   return new Response(buffer, {
     headers: {
-      "Content-Type": attachment.mimeType,
+      ...fileResponseHeaders(attachment.mimeType, attachment.filename, "attachment"),
       "Content-Length": attachment.size.toString(),
-      "Content-Disposition": `attachment; filename*=UTF-8''${encodeURIComponent(attachment.filename)}`,
       "Access-Control-Allow-Origin": "*",
       "Access-Control-Allow-Methods": "GET, OPTIONS",
       "Access-Control-Allow-Headers": "Content-Type, Authorization",

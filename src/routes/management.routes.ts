@@ -10,6 +10,7 @@ import {z} from "zod";
 import {managementAuthMiddleware} from "@/middleware/management-auth";
 import {localDateRegex} from "@/types/schedule/schedule";
 import {presenceService} from "@/services/presence.service";
+import {fileResponseHeaders} from "@/utils/file-response";
 
 export const managementRoutes = new Hono<Env>();
 const authService = new AuthService();
@@ -297,9 +298,8 @@ managementRoutes.get("/documents/:id/download", async (c) => {
 
   return new Response(result.buffer, {
     headers: {
-      "Content-Type": result.metadata.mimeType,
+      ...fileResponseHeaders(result.metadata.mimeType, result.metadata.filename, "attachment"),
       "Content-Length": result.metadata.size.toString(),
-      "Content-Disposition": `attachment; filename*=UTF-8''${encodeURIComponent(result.metadata.filename)}`,
       "Access-Control-Allow-Origin": "*",
       "Access-Control-Allow-Methods": "GET, OPTIONS",
       "Access-Control-Allow-Headers": "Content-Type, Authorization",

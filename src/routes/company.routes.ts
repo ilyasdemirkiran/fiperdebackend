@@ -5,6 +5,7 @@ import {successResponse} from "@/utils/response";
 import {z} from "zod";
 import {phoneNumberSchema} from "@/types/phone_number";
 import {type Env} from "@/types/hono";
+import { fileResponseHeaders } from "@/utils/file-response";
 
 export const companyRoutes = new Hono<Env>();
 const companyService = new CompanyService();
@@ -23,7 +24,7 @@ companyRoutes.get("/:id/logo/:type", async (c) => {
 
     return new Response(buffer, {
       headers: {
-        "Content-Type": mimeType,
+        ...fileResponseHeaders(mimeType, null),
         "Content-Length": buffer.length.toString(),
         "Access-Control-Allow-Origin": "*",
         "Access-Control-Allow-Methods": "GET, OPTIONS",

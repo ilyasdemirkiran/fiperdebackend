@@ -1,6 +1,8 @@
 import {Hono} from "hono";
 import {VendorAttachmentService} from "@/services/vendor-attachment.service";
 import {Binary} from "mongodb";
+import {verifyAttachmentLink} from "@/utils/attachment-link";
+import {fileResponseHeaders} from "@/utils/file-response";
 
 export const publicRoutes = new Hono();
 
@@ -13,19 +15,28 @@ function getAttachmentService(): VendorAttachmentService {
   return attachmentService;
 }
 
-// GET /api/public/attachments/:attachmentId - Public attachment preview (no auth)
+const forbidden = {success: false, error: {message: "Invalid or expired link", code: 403, reason: "INVALID_LINK"}};
+
+// GET /api/public/attachments/:attachmentId?t=<imzalı belirteç> - Oturumsuz önizleme (Office görüntüleyici)
+// Belirteç GET /api/vendors/:vendorId/attachments/:attachmentId/public-link ile alınır.
 publicRoutes.get("/attachments/:attachmentId", async (c) => {
   const attachmentId = c.req.param("attachmentId");
+  const token = c.req.query("t");
 
-  const attachment = await getAttachmentService().getAttachment(attachmentId);
+  const link = token ? await verifyAttachmentLink(token) : null;
+  if (!link || link.aid !== attachmentId) {
+    return c.json(forbidden, 403);
+  }
+
+  const attachment = await getAttachmentService().getAttachment(attachmentId, link.cid);
   const binaryData = (attachment.data as Binary).buffer;
   const buffer = Buffer.from(binaryData);
 
   return new Response(buffer, {
     headers: {
-      "Content-Type": attachment.mimeType,
+      ...fileResponseHeaders(attachment.mimeType, attachment.filename, "inline"),
       "Content-Length": buffer.length.toString(),
-      "Content-Disposition": `inline; filename*=UTF-8''${encodeURIComponent(attachment.filename)}`,
+      "Cache-Control": "private, no-store",
       "Access-Control-Allow-Origin": "*",
       "Access-Control-Allow-Methods": "GET, OPTIONS",
       "Access-Control-Allow-Headers": "Content-Type",
