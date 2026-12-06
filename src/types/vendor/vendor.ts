@@ -31,3 +31,17 @@ export const vendorSchema = vendorBaseSchema.superRefine((data, ctx) => {
 });
 
 export type Vendor = z.infer<typeof vendorSchema>;
+
+const emptyToUndefined = (val: string | undefined) => (val && val.trim() !== "" ? val : undefined);
+
+/**
+ * Tedarikçi oluşturma/güncelleme girdisi (firma `/vendors` ve yönetim `/management/vendors` aynı kuralı kullanır).
+ * Boş alanlar `undefined` olur; telefon doluysa geçerli bir numara olmalı.
+ */
+export const vendorInputSchema = z.object({
+  name: z.string().trim().min(2, "Min 2 Karakter").max(100),
+  phone: z.string().optional().transform(emptyToUndefined).pipe(phoneNumberSchema.optional()),
+  city: z.string().max(100).optional().transform(emptyToUndefined),
+  district: z.string().max(100).optional().transform(emptyToUndefined),
+  address: z.string().max(1000).optional().transform(emptyToUndefined),
+});

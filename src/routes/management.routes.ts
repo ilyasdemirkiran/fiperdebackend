@@ -11,6 +11,7 @@ import {managementAuthMiddleware} from "@/middleware/management-auth";
 import {localDateRegex} from "@/types/schedule/schedule";
 import {presenceService} from "@/services/presence.service";
 import {fileResponseHeaders} from "@/utils/file-response";
+import {vendorInputSchema} from "@/types/vendor/vendor";
 
 export const managementRoutes = new Hono<Env>();
 const authService = new AuthService();
@@ -163,13 +164,8 @@ managementRoutes.get("/vendors/:id", async (c) => {
   return c.json(successResponse(toResponse(vendor)));
 });
 
-const vendorSchema = z.object({
-  name: z.string().min(2),
-  phone: z.string().optional().transform((val) => (val && val.trim() !== "" ? val : undefined)),
-  city: z.string().optional().transform((val) => (val && val.trim() !== "" ? val : undefined)),
-  district: z.string().optional().transform((val) => (val && val.trim() !== "" ? val : undefined)),
-  address: z.string().optional().transform((val) => (val && val.trim() !== "" ? val : undefined)),
-});
+// Firma tedarikçileriyle aynı kural: telefon doğrulanmadan "123" gibi numaralar kaydedilip firmalara kopyalanıyordu
+const vendorSchema = vendorInputSchema;
 
 // POST /management/vendors - Create vendor
 managementRoutes.post("/vendors", async (c) => {
