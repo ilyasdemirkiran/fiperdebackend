@@ -1,5 +1,6 @@
 import {CustomerNoteRepository} from "@/repositories/customer-note.repository";
 import {CustomerRepository} from "@/repositories/customer.repository";
+import {UserRepository} from "@/repositories/user.repository";
 import {createCustomerNoteSchema, type CustomerNoteDb, updateCustomerNoteSchema,} from "@/types/customer/customer_notes/customer_note";
 import {AppError} from "@/middleware/error-handler";
 import {ObjectId} from "mongodb";
@@ -8,13 +9,16 @@ import {Timestamp} from "firebase-admin/firestore";
 export class CustomerNoteService {
   private repository: CustomerNoteRepository;
   private customerRepository: CustomerRepository;
+  private userRepository: UserRepository;
 
   constructor(
     repository?: CustomerNoteRepository,
-    customerRepository?: CustomerRepository
+    customerRepository?: CustomerRepository,
+    userRepository?: UserRepository
   ) {
     this.repository = repository ?? new CustomerNoteRepository();
     this.customerRepository = customerRepository ?? new CustomerRepository();
+    this.userRepository = userRepository ?? new UserRepository();
   }
 
   async createNote(
@@ -53,14 +57,29 @@ export class CustomerNoteService {
     return note;
   }
 
-  async listNotesByCustomer(companyId: string, customerId: string): Promise<CustomerNoteDb[]> {
+  /**
+   * Notlar yazarın adıyla (`userName`) döner. Client'ın şirket kullanıcı listesi sudo'yu ve
+   * şirketten ayrılanları içermediği için yazar adı burada çözülür; kullanıcı silinmişse alan olmaz.
+   */
+  async listNotesByCustomer(
+    companyId: string,
+    customerId: string
+  ): Promise<(CustomerNoteDb & { userName?: string })[]> {
     // Check if customer exists
     const customerExists = await this.customerRepository.exists(companyId, customerId);
     if (!customerExists) {
       throw new AppError(404, "Customer not found", "CUSTOMER_NOT_FOUND");
     }
 
-    return await this.repository.findByCustomerId(companyId, customerId);
+    const notes = await this.repository.findByCustomerId(companyId, customerId);
+    const userIds = [...new Set(notes.map((n) => n.userId).filter(Boolean))];
+    const users = await this.userRepository.findByIds(userIds);
+    const nameById = new Map(users.map((u) => [String(u._id), `${u.name} ${u.surname}`.trim()]));
+
+    return notes.map((n) => {
+      const userName = nameById.get(n.userId);
+      return userName ? {...n, userName} : n;
+    });
   }
 
   async updateNote(

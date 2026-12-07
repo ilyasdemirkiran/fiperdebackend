@@ -28,6 +28,17 @@ export class UserRepository {
     }
   }
 
+  /** Kimlik listesine göre kullanıcılar (rol/şirket süzgeci yok; not yazarı gibi ad gösterimleri için) */
+  async findByIds(ids: string[]): Promise<FIUser[]> {
+    if (ids.length === 0) return [];
+    try {
+      return await this.getCollection().find({_id: {$in: ids}} as any).toArray();
+    } catch (error) {
+      logger.error("Failed to find users by IDs", error);
+      throw error;
+    }
+  }
+
   async findByPhoneNumber(phoneNumber: string): Promise<FIUser | null> {
     try {
       return await this.getCollection().findOne({phoneNumber} as any);

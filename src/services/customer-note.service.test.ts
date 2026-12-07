@@ -3,6 +3,7 @@ import { CustomerNoteService } from "./customer-note.service";
 import { AppError } from "@/middleware/error-handler";
 import type { CustomerNoteRepository } from "@/repositories/customer-note.repository";
 import type { CustomerRepository } from "@/repositories/customer.repository";
+import type { UserRepository } from "@/repositories/user.repository";
 import type { CustomerNoteDb } from "@/types/customer/customer_notes/customer_note";
 import { ObjectId } from "mongodb";
 import { Timestamp } from "firebase-admin/firestore";
@@ -12,6 +13,7 @@ describe("CustomerNoteService Unit Tests", () => {
   let noteService: CustomerNoteService;
   let mockNoteRepo: Partial<CustomerNoteRepository>;
   let mockCustomerRepo: Partial<CustomerRepository>;
+  let mockUserRepo: Partial<UserRepository>;
 
   const companyId = "comp-1";
   const customerId = "507f1f77bcf86cd799439011";
@@ -34,9 +36,14 @@ describe("CustomerNoteService Unit Tests", () => {
       exists: mock(),
     };
 
+    mockUserRepo = {
+      findByIds: mock(),
+    };
+
     noteService = new CustomerNoteService(
       mockNoteRepo as CustomerNoteRepository,
-      mockCustomerRepo as CustomerRepository
+      mockCustomerRepo as CustomerRepository,
+      mockUserRepo as UserRepository
     );
   });
 
@@ -102,6 +109,22 @@ describe("CustomerNoteService Unit Tests", () => {
 
       await expect(noteService.deleteNote(companyId, noteId)).resolves.toBeUndefined();
       expect(mockNoteRepo.delete).toHaveBeenCalledWith(companyId, noteId);
+    });
+  });
+  describe("listNotesByCustomer", () => {
+    it("should attach the author's name, including users outside the company list (e.g. sudo)", async () => {
+      (mockCustomerRepo.exists as any).mockResolvedValue(true);
+      (mockNoteRepo.findByCustomerId as any).mockResolvedValue([
+        { userId: "sudo-1", note: "a", customerId: new ObjectId(customerId), createdAt: Timestamp.now() },
+        { userId: "gone-1", note: "b", customerId: new ObjectId(customerId), createdAt: Timestamp.now() },
+        { userId: "sudo-1", note: "c", customerId: new ObjectId(customerId), createdAt: Timestamp.now() },
+      ]);
+      (mockUserRepo.findByIds as any).mockResolvedValue([{ _id: "sudo-1", name: "İlyas", surname: "Demirkıran" }]);
+
+      const result = await noteService.listNotesByCustomer(companyId, customerId);
+
+      expect(mockUserRepo.findByIds).toHaveBeenCalledWith(["sudo-1", "gone-1"]);
+      expect(result.map((n) => (n as any).userName)).toEqual(["İlyas Demirkıran", undefined, "İlyas Demirkıran"]);
     });
   });
 });
