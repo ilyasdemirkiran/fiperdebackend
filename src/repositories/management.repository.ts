@@ -6,7 +6,7 @@ import type {Product} from "@/types/vendor/product/product";
 import {logger} from "@/utils/logger";
 import {AppError} from "@/middleware/error-handler";
 import {getCompaniesCollection, getProductsCollection, getUsersCollection, getVendorsCollection} from "@/repositories/collections/core.collections";
-import {getCustomersCollection, getCustomerImagesCollection, getSalesCollection, getCustomerNotesCollection, getPageVisitsCollection} from "@/repositories/collections/customer.collections";
+import {getCustomersCollection, getCustomerImagesCollection, getSalesCollection, getCustomerNotesCollection, getPageVisitsCollection, getApiRequestLogsCollection} from "@/repositories/collections/customer.collections";
 import {getQuotesCollection} from "@/repositories/collections/quote.collections";
 import {getDaySchedulesCollection} from "@/repositories/collections/schedule.collections";
 import type {CompanyActivityCounts, CompanyDailyActivity} from "@/types/management/management";
@@ -203,7 +203,7 @@ export class ManagementRepository {
         "createdAt._seconds": {$gte: startSeconds, $lte: endSeconds},
       };
 
-      const [customers, customerImages, sales, customerNotes, quotes, daySchedules, pageVisits] = await Promise.all([
+      const [customers, customerImages, sales, customerNotes, quotes, daySchedules, pageVisits, apiRequests] = await Promise.all([
         getCustomersCollection(companyId)
           .find(timestampFilter)
           .sort({"createdAt._seconds": -1})
@@ -243,6 +243,13 @@ export class ManagementRepository {
           })
           .sort({"createdAt._seconds": -1})
           .toArray(),
+
+        // Çok aktif firmada gün binlerce istek olabilir; en yeni 5000'i yeter
+        getApiRequestLogsCollection(companyId)
+          .find({date}, {projection: {expireAt: 0}})
+          .sort({"createdAt._seconds": -1, _id: -1})
+          .limit(5000)
+          .toArray(),
       ]);
 
       return {
@@ -254,6 +261,7 @@ export class ManagementRepository {
         quotes,
         daySchedules,
         pageVisits,
+        apiRequests,
       };
     } catch (error) {
       logger.error("Failed to fetch daily activity for company", error, {companyId, date});

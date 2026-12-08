@@ -15,6 +15,7 @@ import { vendorAttachmentRoutes } from "@/routes/vendor-attachment.routes";
 import { managementRoutes } from "@/routes/management.routes";
 import { errorHandler } from "@/middleware/error-handler";
 import { botGuard, rateLimiter } from "@/middleware/security";
+import { apiRequestLogger } from "@/middleware/api-request-log";
 import { logger, runWithContext } from "@/utils/logger";
 import { successResponse } from "@/utils/response";
 import { authRoutes } from "@/routes/auth.routes";
@@ -56,6 +57,9 @@ app.use("*", async (c, next) => {
     logger.response(c.req.method, c.req.path, c.res.status, duration);
   });
 });
+
+// Firma kullanıcılarının API isteklerini kaydet (yönetim paneli → firma detayı)
+app.use("/api/*", apiRequestLogger);
 
 // Health check endpoint
 app.get("/health", (c) => {

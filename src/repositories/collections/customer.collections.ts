@@ -6,6 +6,7 @@ import type { CustomerNoteDb } from "@/types/customer/customer_notes/customer_no
 import type { Collection } from "mongodb";
 import type {CustomerImageLabel} from "@/types/customer/image/customer_image_label";
 import type {PageVisitDb} from "@/types/management/page_visit";
+import type {ApiRequestLogDb} from "@/types/management/api_request_log";
 
 export const CUSTOMER_COLLECTIONS = {
   customers: "customers",
@@ -14,6 +15,7 @@ export const CUSTOMER_COLLECTIONS = {
   sales: "sales",
   customerNotes: "customer_notes",
   pageVisits: "page_visits",
+  apiRequestLogs: "api_request_logs",
 }
 
 export function getCustomersCollection(companyId: string): Collection<CustomerDb> {
@@ -46,3 +48,8 @@ export function getPageVisitsCollection(companyId: string): Collection<PageVisit
     .collection<PageVisitDb>(CUSTOMER_COLLECTIONS.pageVisits);
 }
 
+
+export function getApiRequestLogsCollection(companyId: string): Collection<ApiRequestLogDb> {
+  return getDatabaseForCompany(companyId)
+    .collection<ApiRequestLogDb>(CUSTOMER_COLLECTIONS.apiRequestLogs);
+}

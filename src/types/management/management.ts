@@ -12,6 +12,7 @@ import type {Quote} from "@/types/quotes/quote";
 import type {DayScheduleDb} from "@/types/schedule/schedule";
 import type {CompanyNoteDb} from "@/types/company/company_note";
 import type {PageVisitDb} from "@/types/management/page_visit";
+import type {ApiRequestLogDb} from "@/types/management/api_request_log";
 
 // Company with populated users
 export type CompanyWithUsers = Company & {
@@ -31,6 +32,7 @@ export interface CompanyDailyActivity {
   quotes: Quote[];
   daySchedules: DayScheduleDb[];
   pageVisits?: PageVisitDb[];
+  apiRequests?: Omit<ApiRequestLogDb, "expireAt">[];
 }
 
 // Full company detail for management panel

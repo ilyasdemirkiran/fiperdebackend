@@ -283,6 +283,11 @@ async function createIndexesForCompany(database: Db) {
   const priceRatesCollection = database.collection("vendor_price_rates");
   await priceRatesCollection.createIndex({ vendorId: 1 }, { unique: true });
 
+  // API istek kayıtları: gün bazlı sorgu + expireAt'te kendiliğinden silinme (TTL)
+  const apiRequestLogsCollection = database.collection("api_request_logs");
+  await apiRequestLogsCollection.createIndex({ date: 1, "createdAt._seconds": -1 });
+  await apiRequestLogsCollection.createIndex({ expireAt: 1 }, { expireAfterSeconds: 0 });
+
   console.log(`✅ Indexes created for ${database.databaseName}`);
 }
 
