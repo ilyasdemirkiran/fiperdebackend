@@ -42,14 +42,28 @@ export type CompanyDetail = CompanyWithUsers & {
 };
 
 // Vendor with populated products
+/** Master tedarikçinin kopyalandığı firma (yönetim paneli tedarikçi detayı). */
+export interface VendorCopy {
+  companyId: string;
+  companyName: string;
+}
+
 export type VendorWithProducts = Vendor & {
   products: Product[];
+  copies: VendorCopy[];
 };
 
+/** Master → firma kopyası senkronunun sonucu. */
+export interface VendorSyncResult {
+  companyId: string;
+  vendorId: string;
+  /** Firmada kopya yoktu, yeni oluşturuldu. */
+  created: boolean;
+  products: { created: number; updated: number; deleted: number };
+  documents: { created: number; deleted: number };
+}
+
 // Request schemas
-export const setVendorAccessSchema = z.object({
-  companyIds: z.array(z.string()),
-});
 
 export const promoteUserSchema = z.object({
   role: z.enum(["admin", "user"]),

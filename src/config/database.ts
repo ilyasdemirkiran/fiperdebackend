@@ -298,7 +298,6 @@ async function createVendorIndexes(database: Db) {
   const vendorsCollection = database.collection("vendors");
   const productsCollection = database.collection("products");
   const attachmentsCollection = database.collection("vendor_attachments");
-  const permissionsCollection = database.collection("vendor_permissions");
   const priceRatesCollection = database.collection("vendor_price_rates");
 
   // Vendor indexes
@@ -310,13 +309,6 @@ async function createVendorIndexes(database: Db) {
 
   // Attachment indexes
   await attachmentsCollection.createIndex({ vendorId: 1 });
-
-  // Permission indexes (KEY for performance)
-  await permissionsCollection.createIndex(
-    { companyId: 1, vendorId: 1 },
-    { unique: true }
-  );
-  await permissionsCollection.createIndex({ vendorId: 1 });
 
   // Price rate indexes
   await priceRatesCollection.createIndex({ vendorId: 1 }, { unique: true });

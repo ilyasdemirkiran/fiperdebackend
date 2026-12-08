@@ -4,7 +4,6 @@ import { ManagementRepository } from "@/repositories/management.repository";
 import { CompanyRepository } from "@/repositories/company.repository";
 import { VendorRepository } from "@/repositories/vendor.repository";
 import { ProductRepository } from "@/repositories/product.repository";
-import { VendorPermissionRepository } from "@/repositories/vendor-permission.repository";
 import { VendorDocumentRepository } from "@/repositories/vendor-document.repository";
 import { CompanyNoteRepository } from "@/repositories/company-note.repository";
 import { SubscriptionRepository } from "@/repositories/subscription.repository";
@@ -18,7 +17,6 @@ describe("ManagementService", () => {
   let mockCompanyRepo: Partial<CompanyRepository>;
   let mockVendorRepo: Partial<VendorRepository>;
   let mockProductRepo: Partial<ProductRepository>;
-  let mockPermissionRepo: Partial<VendorPermissionRepository>;
   let mockDocumentRepo: Partial<VendorDocumentRepository>;
   let mockCompanyNoteRepo: Partial<CompanyNoteRepository>;
   let mockSubscriptionRepo: Partial<SubscriptionRepository>;
@@ -55,9 +53,16 @@ describe("ManagementService", () => {
       create: mock(),
       update: mock(),
       delete: mock(),
+      setFields: mock(),
+      findBySourceVendorId: mock(),
+      addCopiedCompany: mock(),
+      removeCopiedCompany: mock(),
+      setCopiedCompanies: mock(),
     };
 
     mockProductRepo = {
+      findById: mock(),
+      bulkSetFields: mock(),
       findByVendorId: mock(),
       create: mock(),
       update: mock(),
@@ -66,14 +71,6 @@ describe("ManagementService", () => {
       bulkDelete: mock(),
       bulkUpdate: mock(),
       deleteByVendorId: mock(),
-    };
-
-    mockPermissionRepo = {
-      findAll: mock(),
-      getCompanyIdsForVendor: mock(),
-      addPermission: mock(),
-      removePermission: mock(),
-      removeAllPermissionsForVendor: mock(),
     };
 
     mockDocumentRepo = {
@@ -95,12 +92,19 @@ describe("ManagementService", () => {
       findByCompanyId: mock(),
     };
 
+    // Senkron yolları için varsayılanlar (testler gerektiğinde ezer)
+    (mockManagementRepo.findAllCompanies as any).mockResolvedValue([]);
+    (mockVendorRepo.findAll as any).mockResolvedValue([]);
+    (mockVendorRepo.findById as any).mockResolvedValue({ _id: new ObjectId(vendorId), name: "V1", copiedToCompanyIds: [] });
+    (mockProductRepo.findByVendorId as any).mockResolvedValue([]);
+    (mockProductRepo.findById as any).mockResolvedValue({ _id: new ObjectId(productId), vendorId: new ObjectId(vendorId) });
+    (mockDocumentRepo.findAllByVendorId as any).mockResolvedValue([]);
+
     service = new ManagementService(
       mockManagementRepo as ManagementRepository,
       mockCompanyRepo as CompanyRepository,
       mockVendorRepo as VendorRepository,
       mockProductRepo as ProductRepository,
-      mockPermissionRepo as VendorPermissionRepository,
       mockDocumentRepo as VendorDocumentRepository,
       mockCompanyNoteRepo as CompanyNoteRepository,
       mockSubscriptionRepo as SubscriptionRepository
@@ -224,38 +228,20 @@ describe("ManagementService", () => {
     });
 
     it("should update vendor", async () => {
-      (mockVendorRepo.update as any).mockResolvedValue({ _id: new ObjectId(vendorId), name: "Updated" });
+      (mockVendorRepo.setFields as any).mockResolvedValue({ _id: new ObjectId(vendorId), name: "Updated" });
 
       const res = await service.updateVendor(vendorId, { name: "Updated" });
       expect(res.name).toBe("Updated");
     });
 
-    it("should delete vendor and cascade products, docs, and permissions", async () => {
+    it("should delete vendor and cascade products and docs", async () => {
       (mockVendorRepo.delete as any).mockResolvedValue(true);
       (mockProductRepo.deleteByVendorId as any).mockResolvedValue(5);
       (mockDocumentRepo.deleteByVendorId as any).mockResolvedValue(2);
-      (mockPermissionRepo.removeAllPermissionsForVendor as any).mockResolvedValue(3);
 
       await expect(service.deleteVendor(vendorId)).resolves.toBeUndefined();
       expect(mockProductRepo.deleteByVendorId).toHaveBeenCalledWith(vendorId);
       expect(mockDocumentRepo.deleteByVendorId).toHaveBeenCalledWith(vendorId);
-      expect(mockPermissionRepo.removeAllPermissionsForVendor).toHaveBeenCalledWith(vendorId);
-    });
-
-    it("should set vendor access by calculating additions and removals", async () => {
-      (mockPermissionRepo.getCompanyIdsForVendor as any).mockResolvedValue(["comp-1", "comp-2"]);
-
-      await service.setVendorAccess(vendorId, ["comp-2", "comp-3"]);
-
-      expect(mockPermissionRepo.addPermission).toHaveBeenCalledWith(vendorId, "comp-3");
-      expect(mockPermissionRepo.removePermission).toHaveBeenCalledWith(vendorId, "comp-1");
-    });
-
-    it("should list all vendor permissions", async () => {
-      (mockPermissionRepo.findAll as any).mockResolvedValue([{ vendorId, companyId, createdAt: {} }]);
-
-      const res = await service.listAllVendorPermissions();
-      expect(res).toHaveLength(1);
     });
   });
 
@@ -277,7 +263,7 @@ describe("ManagementService", () => {
       );
     });
 
-    it("should skip copy if vendor already exists in company by name", async () => {
+    it("should sync (not duplicate) when vendor already exists in company by name", async () => {
       (mockManagementRepo.findCompanyById as any).mockResolvedValue({ _id: new ObjectId(companyId) });
       (mockVendorRepo.findById as any).mockResolvedValue({ _id: new ObjectId(vendorId), name: "Global Vendor" });
       (mockVendorRepo.findAll as any).mockResolvedValue([
@@ -285,8 +271,8 @@ describe("ManagementService", () => {
       ]);
 
       const res = await service.copyVendorToCompany(vendorId, companyId);
-      expect(res.alreadyExists).toBe(true);
-      expect(res.copiedProductsCount).toBe(0);
+      expect(res.created).toBe(false);
+      expect(mockVendorRepo.create).not.toHaveBeenCalled();
     });
 
     it("should clone vendor, products, and documents into target company", async () => {
@@ -303,14 +289,15 @@ describe("ManagementService", () => {
         name: "Global Vendor",
       });
 
-      (mockProductRepo.findByVendorId as any).mockResolvedValue([
-        { name: "P1", code: "C1", price: 100, currency: "TRY" },
-      ]);
+      // Master'da ürün var, firmadaki yeni kopyada yok
+      (mockProductRepo.findByVendorId as any).mockImplementation(async (_id: string, company?: string) =>
+        company ? [] : [{ _id: new ObjectId(), name: "P1", code: "C1", price: 100, currency: "TRY" }]
+      );
       (mockProductRepo.bulkCreate as any).mockResolvedValue([{ _id: new ObjectId() }]);
 
-      (mockDocumentRepo.findAllByVendorId as any).mockResolvedValue([
-        { _id: new ObjectId() },
-      ]);
+      (mockDocumentRepo.findAllByVendorId as any).mockImplementation(async (_id: string, company?: string) =>
+        company ? [] : [{ _id: new ObjectId(), filename: "doc1.pdf", size: 100 }]
+      );
       (mockDocumentRepo.findById as any).mockResolvedValue({
         title: "Doc1",
         data: new Binary(Buffer.from("doc")),
@@ -321,8 +308,9 @@ describe("ManagementService", () => {
       (mockDocumentRepo.create as any).mockResolvedValue({ _id: new ObjectId() });
 
       const res = await service.copyVendorToCompany(vendorId, companyId);
-      expect(res.copiedProductsCount).toBe(1);
-      expect(res.copiedDocumentsCount).toBe(1);
+      expect(res.created).toBe(true);
+      expect(res.products.created).toBe(1);
+      expect(res.documents.created).toBe(1);
       expect(mockProductRepo.bulkCreate).toHaveBeenCalled();
       expect(mockDocumentRepo.create).toHaveBeenCalled();
     });
@@ -358,10 +346,13 @@ describe("ManagementService", () => {
     });
 
     it("should update global product", async () => {
-      (mockProductRepo.update as any).mockResolvedValue({ _id: new ObjectId(productId), price: 20 });
+      (mockProductRepo.findById as any).mockResolvedValue({ _id: new ObjectId(productId), vendorId: new ObjectId(vendorId), price: 20 });
 
-      const res = await service.updateProduct(productId, { price: 20 });
+      const res = await service.updateProduct(productId, { price: 20, description: undefined });
       expect(res.price).toBe(20);
+      const [[updates]] = (mockProductRepo.bulkSetFields as any).mock.calls;
+      expect(updates[0].set.price).toBe(20);
+      expect(updates[0].unset).toEqual(["description"]);
     });
 
     it("should delete global product", async () => {

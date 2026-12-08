@@ -2,7 +2,6 @@ import { describe, expect, it, mock, beforeEach, spyOn } from "bun:test";
 import { VendorService } from "./vendor.service";
 import { AppError } from "@/middleware/error-handler";
 import type { VendorRepository } from "@/repositories/vendor.repository";
-import type { VendorPermissionRepository } from "@/repositories/vendor-permission.repository";
 import type { ProductRepository } from "@/repositories/product.repository";
 import type { VendorDocumentRepository } from "@/repositories/vendor-document.repository";
 import type { VendorPriceRateRepository } from "@/repositories/vendor-price-rate.repository";
@@ -14,7 +13,6 @@ import { logger } from "@/utils/logger";
 describe("VendorService Unit Tests", () => {
   let vendorService: VendorService;
   let mockVendorRepo: Partial<VendorRepository>;
-  let mockPermissionRepo: Partial<VendorPermissionRepository>;
   let mockProductRepo: Partial<ProductRepository>;
   let mockDocRepo: Partial<VendorDocumentRepository>;
   let mockPriceRateRepo: Partial<VendorPriceRateRepository>;
@@ -36,13 +34,6 @@ describe("VendorService Unit Tests", () => {
       delete: mock(),
     };
 
-    mockPermissionRepo = {
-      addPermission: mock(),
-      removePermission: mock(),
-      getVendorIdsForCompany: mock(),
-      removeAllPermissionsForVendor: mock(),
-    };
-
     mockProductRepo = {
       deleteByVendorId: mock(),
     };
@@ -62,7 +53,6 @@ describe("VendorService Unit Tests", () => {
 
     vendorService = new VendorService(
       mockVendorRepo as VendorRepository,
-      mockPermissionRepo as VendorPermissionRepository,
       mockProductRepo as ProductRepository,
       mockDocRepo as VendorDocumentRepository,
       mockPriceRateRepo as VendorPriceRateRepository
@@ -130,22 +120,6 @@ describe("VendorService Unit Tests", () => {
       await vendorService.updatePriceRates(companyId, "admin", [{ vendorId: new ObjectId(), rate: 10 }] as any);
 
       expect(mockPriceRateRepo.bulkUpsert).toHaveBeenCalled();
-    });
-  });
-
-  describe("Permission Management (assertSudo)", () => {
-    it("should throw AppError(403) if non-sudo user attempts to grant permission", async () => {
-      expect(
-        vendorService.grantPermission("admin", vendorId, companyId)
-      ).rejects.toThrow(new AppError(403, "Only sudo users can perform this operation", "FORBIDDEN"));
-    });
-
-    it("should throw AppError(404) if vendor does not exist when granting permission", async () => {
-      (mockVendorRepo.exists as any).mockResolvedValue(false);
-
-      expect(
-        vendorService.grantPermission("sudo", "missing", companyId)
-      ).rejects.toThrow(new AppError(404, "Vendor not found", "VENDOR_NOT_FOUND"));
     });
   });
 

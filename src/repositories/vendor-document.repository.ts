@@ -99,6 +99,13 @@ export class VendorDocumentRepository {
     }
   }
 
+  async setSourceDocumentId(id: string, sourceDocumentId: string, companyId: string): Promise<void> {
+    await this.getCollection(companyId).updateOne(
+      { _id: new ObjectId(id) },
+      { $set: { sourceDocumentId } }
+    );
+  }
+
   async delete(id: string, companyId?: string): Promise<boolean> {
     try {
       const collection = this.getCollection(companyId);

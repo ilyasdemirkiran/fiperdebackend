@@ -156,6 +156,12 @@ managementRoutes.get("/vendors", async (c) => {
   return c.json(successResponse(toResponseArray(vendors)));
 });
 
+// GET /management/products - All master products (grouped by vendor in the panel)
+managementRoutes.get("/products", async (c) => {
+  const products = await getManagementService().listProducts();
+  return c.json(successResponse(toResponseArray(products)));
+});
+
 // GET /management/vendors/:id - Get vendor with products
 managementRoutes.get("/vendors/:id", async (c) => {
   const vendorId = c.req.param("id");
@@ -194,7 +200,7 @@ managementRoutes.delete("/vendors/:id", async (c) => {
   return c.json(successResponse({message: "Vendor deleted"}));
 });
 
-// POST /management/vendors/:id/copy-to-company/:companyId - Copy master vendor to company DB (sudo only)
+// POST /management/vendors/:id/copy-to-company/:companyId - Copy master vendor to company DB, or update the existing copy (sudo only)
 managementRoutes.post("/vendors/:id/copy-to-company/:companyId", async (c) => {
   const vendorId = c.req.param("id");
   const companyId = c.req.param("companyId");
@@ -202,41 +208,10 @@ managementRoutes.post("/vendors/:id/copy-to-company/:companyId", async (c) => {
   const result = await getManagementService().copyVendorToCompany(vendorId, companyId);
   return c.json(
     successResponse({
-      message: "Vendor, products and documents copied to company successfully",
+      message: result.created ? "Vendor copied to company" : "Vendor copy updated",
       ...result,
     }),
     201
-  );
-});
-
-const accessSchema = z.object({
-  companyIds: z.array(z.string()),
-});
-
-// PUT /management/vendors/:id/access - Set vendor access
-managementRoutes.put("/vendors/:id/access", async (c) => {
-  const vendorId = c.req.param("id");
-  const body = await c.req.json();
-  const {companyIds} = accessSchema.parse(body);
-
-  await getManagementService().setVendorAccess(vendorId, companyIds);
-  return c.json(successResponse({message: "Vendor access updated"}));
-});
-
-// GET /management/vendor-permissions - Get all vendor permissions
-managementRoutes.get("/vendor-permissions", async (c) => {
-  const permissions = await getManagementService().listAllVendorPermissions();
-  return c.json(successResponse(permissions));
-});
-
-// POST /management/vendors/migrate-permitted-to-companies - Migration endpoint to copy all global vendors to permitted companies (sudo only)
-managementRoutes.post("/vendors/migrate-permitted-to-companies", async (c) => {
-  const result = await getManagementService().migratePermittedVendorsToCompanies();
-  return c.json(
-    successResponse({
-      message: "Permitted vendors migration to companies completed",
-      ...result,
-    })
   );
 });
 
@@ -246,10 +221,9 @@ managementRoutes.post("/vendors/migrate-permitted-to-companies", async (c) => {
 
 // GET /management/vendors/:id/documents - Get all documents for a vendor (sudo only)
 managementRoutes.get("/vendors/:id/documents", async (c) => {
-  const user = c.get("user");
   const vendorId = c.req.param("id");
 
-  const documents = await getVendorService().getAllDocuments(user.role, vendorId);
+  const documents = await getManagementService().listVendorDocuments(vendorId);
   return c.json(successResponse(documents));
 });
 
@@ -269,11 +243,9 @@ managementRoutes.post("/vendors/:id/documents", async (c) => {
 
   const buffer = Buffer.from(await file.arrayBuffer());
 
-  const result = await getVendorService().uploadDocument(
-    user.role,
+  const result = await getManagementService().uploadVendorDocument(
     vendorId,
-    user._id?.toString() || "",
-    user.name,
+    { id: user._id?.toString() || "", name: user.name },
     {
       filename: file.name,
       mimeType: file.type,
@@ -308,7 +280,7 @@ managementRoutes.delete("/documents/:id", async (c) => {
   const user = c.get("user");
   const documentId = c.req.param("id");
 
-  await getVendorService().deleteDocument(user.role, documentId);
+  await getManagementService().deleteVendorDocument(documentId);
   return c.json(successResponse({message: "Document deleted"}));
 });
 

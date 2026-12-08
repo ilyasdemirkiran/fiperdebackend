@@ -218,6 +218,24 @@ export class ProductRepository {
     }
   }
 
+  /** Toplu $set + $unset (master → firma kopyası senkronu). */
+  async bulkSetFields(
+    updates: { productId: string; set: Partial<Product>; unset: string[] }[],
+    companyId?: string
+  ): Promise<number> {
+    if (updates.length === 0) return 0;
+    const result = await this.getCollection(companyId).bulkWrite(
+      updates.map(({ productId, set, unset }) => {
+        const update: Record<string, unknown> = { $set: set };
+        if (unset.length > 0) {
+          update.$unset = Object.fromEntries(unset.map((field) => [field, ""]));
+        }
+        return { updateOne: { filter: { _id: new ObjectId(productId) }, update } };
+      })
+    );
+    return result.modifiedCount;
+  }
+
   async delete(id: string, companyId?: string): Promise<boolean> {
     try {
       const collection = this.getCollection(companyId);

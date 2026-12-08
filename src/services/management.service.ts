@@ -2,7 +2,6 @@ import { ManagementRepository } from "@/repositories/management.repository";
 import { CompanyRepository } from "@/repositories/company.repository";
 import { VendorRepository } from "@/repositories/vendor.repository";
 import { ProductRepository } from "@/repositories/product.repository";
-import { VendorPermissionRepository } from "@/repositories/vendor-permission.repository";
 import { VendorDocumentRepository } from "@/repositories/vendor-document.repository";
 import { CompanyNoteRepository } from "@/repositories/company-note.repository";
 import { SubscriptionRepository } from "@/repositories/subscription.repository";
@@ -11,14 +10,16 @@ import {
   updateCompanyNoteSchema,
   type CompanyNoteDb,
 } from "@/types/company/company_note";
-import type { CompanyActivityCounts, CompanyWithUsers, VendorWithProducts, CompanyDetail } from "@/types/management/management";
+import type { CompanyActivityCounts, CompanyWithUsers, VendorWithProducts, CompanyDetail, VendorSyncResult } from "@/types/management/management";
 import type { Company } from "@/types/company/company";
 import type { Vendor } from "@/types/vendor/vendor";
 import type { Product } from "@/types/vendor/product/product";
+import { ALLOWED_DOCUMENT_MIME_TYPES, type VendorDocumentMetadata } from "@/types/vendor/vendor_document";
+import { isEmptyPatch, planDocumentSync, planProductSync, sameVendorName, vendorPatch } from "@/services/vendor-sync";
 import { AppError } from "@/middleware/error-handler";
 import { logger } from "@/utils/logger";
 import { Timestamp } from "firebase-admin/firestore";
-import { ObjectId } from "mongodb";
+import { Binary, ObjectId } from "mongodb";
 import { format } from "date-fns";
 import { computeQuoteSummary } from "@/services/quote-summary";
 
@@ -27,7 +28,6 @@ export class ManagementService {
   private companyRepo: CompanyRepository;
   private vendorRepo: VendorRepository;
   private productRepo: ProductRepository;
-  private permissionRepo: VendorPermissionRepository;
   private documentRepo: VendorDocumentRepository;
   private companyNoteRepo: CompanyNoteRepository;
   private subscriptionRepo: SubscriptionRepository;
@@ -37,7 +37,6 @@ export class ManagementService {
     companyRepo?: CompanyRepository,
     vendorRepo?: VendorRepository,
     productRepo?: ProductRepository,
-    permissionRepo?: VendorPermissionRepository,
     documentRepo?: VendorDocumentRepository,
     companyNoteRepo?: CompanyNoteRepository,
     subscriptionRepo?: SubscriptionRepository
@@ -46,7 +45,6 @@ export class ManagementService {
     this.companyRepo = companyRepo ?? new CompanyRepository();
     this.vendorRepo = vendorRepo ?? new VendorRepository();
     this.productRepo = productRepo ?? new ProductRepository();
-    this.permissionRepo = permissionRepo ?? new VendorPermissionRepository();
     this.documentRepo = documentRepo ?? new VendorDocumentRepository();
     this.companyNoteRepo = companyNoteRepo ?? new CompanyNoteRepository();
     this.subscriptionRepo = subscriptionRepo ?? new SubscriptionRepository();
@@ -184,20 +182,37 @@ export class ManagementService {
   // =====================
   // VENDOR MANAGEMENT (GLOBAL)
   // =====================
+  // Master tedarikçide yapılan her değişiklik (tedarikçi bilgisi, ürünler, belgeler)
+  // kopyalandığı firmalara da yansıtılır: bkz. propagateVendor / syncVendorToCompany.
 
   async listVendors(): Promise<Vendor[]> {
-    return await this.repository.findAllVendors();
+    const vendors = await this.repository.findAllVendors();
+    if (vendors.some((vendor) => vendor.copiedToCompanyIds === undefined)) {
+      await this.linkLegacyCopies(vendors);
+      return await this.repository.findAllVendors();
+    }
+    return vendors;
+  }
+
+  /** Tüm master ürünler (yönetim paneli tedarikçiler sekmesi, tedarikçiye göre gruplu tablo). */
+  async listProducts(): Promise<Product[]> {
+    return await this.productRepo.findAll();
   }
 
   async getVendorWithProducts(vendorId: string): Promise<VendorWithProducts> {
-    const vendor = await this.vendorRepo.findById(vendorId);
-    if (!vendor) {
-      throw new AppError(404, "Vendor not found", "VENDOR_NOT_FOUND");
-    }
+    const vendor = await this.findMasterVendor(vendorId);
+    const [products, companyIds] = await Promise.all([
+      this.repository.findProductsByVendorId(vendorId),
+      this.getCopiedCompanyIds(vendor),
+    ]);
 
-    const products = await this.repository.findProductsByVendorId(vendorId);
+    const companies = await Promise.all(companyIds.map((id) => this.repository.findCompanyById(id)));
+    const copies = companies
+      .filter((company): company is Company => !!company)
+      .map((company) => ({ companyId: company._id!.toString(), companyName: company.name }))
+      .sort((a, b) => a.companyName.localeCompare(b.companyName, "tr"));
 
-    return { ...vendor, products };
+    return { ...vendor, copiedToCompanyIds: companyIds, products, copies };
   }
 
   async createVendor(
@@ -209,6 +224,7 @@ export class ManagementService {
       city: data.city,
       district: data.district,
       address: data.address,
+      copiedToCompanyIds: [],
       createdAt: Timestamp.now(),
     };
 
@@ -219,301 +235,372 @@ export class ManagementService {
     vendorId: string,
     data: Partial<Pick<Vendor, "name" | "phone" | "city" | "district" | "address">>
   ): Promise<Vendor> {
-    const updated = await this.vendorRepo.update(vendorId, data);
+    // Eski kopyalar adla bulunur: ad değişmeden önce bağla.
+    await this.getCopiedCompanyIds(await this.findMasterVendor(vendorId));
+
+    // Formda boşaltılan alan (undefined) kayıttan da silinir.
+    const set: Partial<Vendor> = {};
+    const unset: string[] = [];
+    for (const [field, value] of Object.entries(data)) {
+      if (value === undefined) unset.push(field);
+      else (set as Record<string, unknown>)[field] = value;
+    }
+
+    const updated = await this.vendorRepo.setFields(vendorId, set, unset);
     if (!updated) {
       throw new AppError(404, "Vendor not found", "VENDOR_NOT_FOUND");
     }
 
+    await this.propagateVendor(vendorId);
     return updated;
   }
 
+  /** Master tedarikçiyi siler. Firmalardaki kopyalar kalır (tekliflerde kullanılıyor olabilir). */
   async deleteVendor(vendorId: string): Promise<void> {
     const deleted = await this.vendorRepo.delete(vendorId);
     if (!deleted) {
       throw new AppError(404, "Vendor not found", "VENDOR_NOT_FOUND");
     }
 
-    // Cascade delete all related global data
-    const [productsDeleted, documentsDeleted, permissionsDeleted] = await Promise.all([
+    const [productsDeleted, documentsDeleted] = await Promise.all([
       this.productRepo.deleteByVendorId(vendorId),
       this.documentRepo.deleteByVendorId(vendorId),
-      this.permissionRepo.removeAllPermissionsForVendor(vendorId),
     ]);
 
     logger.info("Vendor deleted with cascade", {
       vendorId,
       productsDeleted,
       documentsDeleted,
-      permissionsDeleted,
     });
   }
 
-  async setVendorAccess(vendorId: string, companyIds: string[]): Promise<void> {
-    // Get current permissions
-    const currentPermissions = await this.permissionRepo.getCompanyIdsForVendor(vendorId);
-
-    // Find permissions to add and remove
-    const toAdd = companyIds.filter(id => !currentPermissions.includes(id));
-    const toRemove = currentPermissions.filter(id => !companyIds.includes(id));
-
-    // Add new permissions
-    for (const companyId of toAdd) {
-      await this.permissionRepo.addPermission(vendorId, companyId);
-    }
-
-    // Remove old permissions
-    for (const companyId of toRemove) {
-      await this.permissionRepo.removePermission(vendorId, companyId);
-    }
-
-    logger.info("Vendor access updated via permissions", { vendorId, added: toAdd, removed: toRemove });
-  }
-
-  async listAllVendorPermissions(): Promise<Array<{ vendorId: string; companyId: string; createdAt: any }>> {
-    return await this.permissionRepo.findAll();
-  }
-
   // =====================
-  // COPY VENDOR TO COMPANY (GLOBAL -> TENANT DB)
+  // COPY / SYNC VENDOR TO COMPANY (GLOBAL -> TENANT DB)
   // =====================
 
   /**
-   * Copy a master vendor along with all its products and documents from global DB to target company DB
+   * Master tedarikçiyi ürünleri ve belgeleriyle firmaya kopyalar. Firmada zaten bir kopyası
+   * varsa yeniden oluşturmaz, master'a göre günceller.
    */
-  async copyVendorToCompany(
-    vendorId: string,
-    targetCompanyId: string
-  ): Promise<{ vendor: Vendor; copiedProductsCount: number; copiedDocumentsCount: number; alreadyExists?: boolean }> {
-    // 1. Verify target company exists
+  async copyVendorToCompany(vendorId: string, targetCompanyId: string): Promise<VendorSyncResult> {
     const company = await this.repository.findCompanyById(targetCompanyId);
     if (!company) {
       throw new AppError(404, "Company not found", "COMPANY_NOT_FOUND");
     }
-
-    // 2. Fetch master vendor from global DB
-    const globalVendor = await this.vendorRepo.findById(vendorId);
-    if (!globalVendor) {
+    const master = await this.vendorRepo.findById(vendorId);
+    if (!master) {
       throw new AppError(404, "Global vendor not found", "VENDOR_NOT_FOUND");
     }
 
-    // 3. Check if vendor already exists in target company by name (prevent duplicate copy)
-    const existingVendors = await this.vendorRepo.findAll(targetCompanyId);
-    const existingVendor = existingVendors.find(
-      (v) => v.name.trim().toLowerCase() === globalVendor.name.trim().toLowerCase()
-    );
-
-    if (existingVendor) {
-      logger.info("Vendor already exists in target company, skipping copy", {
-        vendorId,
-        vendorName: globalVendor.name,
-        targetCompanyId,
-        targetVendorId: existingVendor._id,
-      });
-      return {
-        vendor: existingVendor,
-        copiedProductsCount: 0,
-        copiedDocumentsCount: 0,
-        alreadyExists: true,
-      };
-    }
-
-    // 4. Create/Clone vendor in target company DB
-    const targetVendorData: Omit<Vendor, "_id"> = {
-      name: globalVendor.name,
-      phone: globalVendor.phone,
-      city: globalVendor.city,
-      district: globalVendor.district,
-      address: globalVendor.address,
-      createdAt: Timestamp.now(),
-    };
-
-    let targetVendor: Vendor;
-    try {
-      targetVendor = await this.vendorRepo.create(targetVendorData, targetCompanyId);
-    } catch (err: any) {
-      if (err?.code === 11000 || err?.message?.includes("E11000")) {
-        const vendorAgain = (await this.vendorRepo.findAll(targetCompanyId)).find(
-          (v) => v.name.trim().toLowerCase() === globalVendor.name.trim().toLowerCase()
-        );
-        return {
-          vendor: vendorAgain || (globalVendor as any),
-          copiedProductsCount: 0,
-          copiedDocumentsCount: 0,
-          alreadyExists: true,
-        };
-      }
-      throw err;
-    }
-    const targetVendorId = targetVendor._id!.toString();
-
-    // 5. Fetch and copy all products from global DB
-    const globalProducts = await this.productRepo.findByVendorId(vendorId);
-    let copiedProductsCount = 0;
-
-    if (globalProducts.length > 0) {
-      const productsToCopy = globalProducts.map((p) => ({
-        name: p.name,
-        code: p.code,
-        price: p.price,
-        currency: p.currency,
-        description: p.description,
-        vendorName: targetVendor.name,
-        createdAt: Timestamp.now(),
-      }));
-
-      const createdProducts = await this.productRepo.bulkCreate(
-        productsToCopy as any,
-        targetVendorId,
-        targetCompanyId
-      );
-      copiedProductsCount = createdProducts.length;
-    }
-
-    // 6. Fetch and copy all documents/attachments from global DB
-    const globalDocuments = await this.documentRepo.findAllByVendorId(vendorId);
-    let copiedDocumentsCount = 0;
-
-    for (const docMeta of globalDocuments) {
-      const fullDoc = await this.documentRepo.findById(docMeta._id!.toString());
-      if (fullDoc) {
-        const docToCopy = {
-          title: fullDoc.title,
-          description: fullDoc.description || "",
-          uploadedAt: Timestamp.now(),
-          uploaderId: fullDoc.uploaderId,
-          uploaderName: fullDoc.uploaderName,
-          filename: fullDoc.filename,
-          mimeType: fullDoc.mimeType,
-          size: fullDoc.size,
-          data: fullDoc.data,
-        };
-
-        await this.documentRepo.create(docToCopy as any, targetVendorId, targetCompanyId);
-        copiedDocumentsCount++;
-      }
-    }
-
-    logger.info("Vendor copied to company", {
-      sourceVendorId: vendorId,
-      targetCompanyId,
-      targetVendorId,
-      copiedProductsCount,
-      copiedDocumentsCount,
-    });
-
-    return {
-      vendor: targetVendor,
-      copiedProductsCount,
-      copiedDocumentsCount,
-    };
+    const result = await this.syncVendorToCompany(master, targetCompanyId, { createIfMissing: true });
+    return result!;
   }
 
   /**
-   * Migration utility: Copy all global vendors to companies where permissions were granted.
-   * Copies vendors, their products, and vendor documents to each permitted company's database.
+   * Master tedarikçideki değişikliği kopyalandığı tüm firmalara yansıtır.
+   * Firma kopyayı silmişse yeniden oluşturulmaz, firma listeden çıkar.
+   * Bir firmadaki hata (ör. aynı adlı başka tedarikçi) diğerlerini durdurmaz.
    */
-  async migratePermittedVendorsToCompanies(): Promise<{
-    migratedCount: number;
-    skippedCount: number;
-    errors: Array<{ vendorId: string; companyId: string; error: string }>;
-    details: Array<{
-      vendorId: string;
-      vendorName: string;
-      companyId: string;
-      copiedProductsCount: number;
-      copiedDocumentsCount: number;
-      alreadyExists?: boolean;
-    }>;
-  }> {
-    const permissions = await this.permissionRepo.findAll();
+  async propagateVendor(vendorId: string): Promise<VendorSyncResult[]> {
+    const master = await this.vendorRepo.findById(vendorId);
+    if (!master) return [];
 
-    // De-duplicate (vendorId, companyId) pairs
-    const uniquePermissionsMap = new Map<string, { vendorId: string; companyId: string }>();
-    for (const perm of permissions) {
-      const key = `${perm.vendorId}_${perm.companyId}`;
-      if (!uniquePermissionsMap.has(key)) {
-        uniquePermissionsMap.set(key, { vendorId: perm.vendorId, companyId: perm.companyId });
-      }
-    }
-    const uniquePermissions = Array.from(uniquePermissionsMap.values());
+    const companyIds = await this.getCopiedCompanyIds(master);
+    const results: VendorSyncResult[] = [];
 
-    const details: Array<{
-      vendorId: string;
-      vendorName: string;
-      companyId: string;
-      copiedProductsCount: number;
-      copiedDocumentsCount: number;
-      alreadyExists?: boolean;
-    }> = [];
-    const errors: Array<{ vendorId: string; companyId: string; error: string }> = [];
-    let skippedCount = 0;
-
-    for (const perm of uniquePermissions) {
+    for (const companyId of companyIds) {
       try {
-        const company = await this.repository.findCompanyById(perm.companyId);
-        if (!company) {
-          skippedCount++;
-          continue;
-        }
-
-        const globalVendor = await this.vendorRepo.findById(perm.vendorId);
-        if (!globalVendor) {
-          skippedCount++;
-          continue;
-        }
-
-        const res = await this.copyVendorToCompany(perm.vendorId, perm.companyId);
-        if (res.alreadyExists) {
-          skippedCount++;
+        const company = await this.repository.findCompanyById(companyId);
+        const result = company
+          ? await this.syncVendorToCompany(master, companyId, { createIfMissing: false })
+          : null;
+        if (result) {
+          results.push(result);
         } else {
-          details.push({
-            vendorId: perm.vendorId,
-            vendorName: globalVendor.name,
-            companyId: perm.companyId,
-            copiedProductsCount: res.copiedProductsCount,
-            copiedDocumentsCount: res.copiedDocumentsCount,
-          });
+          await this.vendorRepo.removeCopiedCompany(vendorId, companyId);
         }
-      } catch (err: any) {
-        logger.error("Error migrating permitted vendor to company", err, {
-          vendorId: perm.vendorId,
-          companyId: perm.companyId,
-        });
-        errors.push({
-          vendorId: perm.vendorId,
-          companyId: perm.companyId,
-          error: err?.message || String(err),
-        });
+      } catch (error) {
+        logger.error("Failed to propagate vendor to company", error, { vendorId, companyId });
       }
     }
 
-    logger.info("Permitted vendors migration completed", {
-      migratedCount: details.length,
-      skippedCount,
-      errorsCount: errors.length,
-    });
+    return results;
+  }
 
-    return {
-      migratedCount: details.length,
-      skippedCount,
-      errors,
-      details,
-    };
+  private async findMasterVendor(vendorId: string): Promise<Vendor> {
+    const vendor = await this.vendorRepo.findById(vendorId);
+    if (!vendor) {
+      throw new AppError(404, "Vendor not found", "VENDOR_NOT_FOUND");
+    }
+    return vendor;
+  }
+
+  /** Firmadaki kopya: önce master bağıyla, yoksa (eski kopya) adla. */
+  private async findCompanyCopy(master: Vendor, companyId: string): Promise<Vendor | null> {
+    const masterId = master._id!.toString();
+    const linked = await this.vendorRepo.findBySourceVendorId(masterId, companyId);
+    if (linked) return linked;
+
+    const vendors = await this.vendorRepo.findAll(companyId);
+    return vendors.find((v) => !v.sourceVendorId && sameVendorName(v.name, master.name)) ?? null;
+  }
+
+  async syncVendorToCompany(
+    master: Vendor,
+    companyId: string,
+    options: { createIfMissing: boolean }
+  ): Promise<VendorSyncResult | null> {
+    const masterId = master._id!.toString();
+    let copy = await this.findCompanyCopy(master, companyId);
+    let created = false;
+
+    if (!copy) {
+      if (!options.createIfMissing) return null;
+      try {
+        copy = await this.vendorRepo.create(
+          {
+            name: master.name,
+            phone: master.phone,
+            city: master.city,
+            district: master.district,
+            address: master.address,
+            sourceVendorId: masterId,
+            createdAt: Timestamp.now(),
+          },
+          companyId
+        );
+        created = true;
+      } catch (error: any) {
+        if (error?.code === 11000) {
+          throw new AppError(409, "Firmada aynı adlı bir tedarikçi var", "VENDOR_NAME_EXISTS");
+        }
+        throw error;
+      }
+    } else {
+      const patch = vendorPatch(master, copy);
+      if (!isEmptyPatch(patch)) {
+        try {
+          copy = (await this.vendorRepo.setFields(copy._id!.toString(), patch.set, patch.unset, companyId)) ?? copy;
+        } catch (error: any) {
+          if (error?.code === 11000) {
+            throw new AppError(409, "Firmada aynı adlı bir tedarikçi var", "VENDOR_NAME_EXISTS");
+          }
+          throw error;
+        }
+      }
+    }
+
+    const copyId = copy._id!.toString();
+    const products = await this.syncProducts(masterId, copyId, master.name, companyId);
+    const documents = await this.syncDocuments(masterId, copyId, companyId);
+    await this.vendorRepo.addCopiedCompany(masterId, companyId);
+
+    logger.info("Vendor synced to company", { masterId, companyId, copyId, created, products, documents });
+    return { companyId, vendorId: copyId, created, products, documents };
+  }
+
+  private async syncProducts(masterId: string, copyId: string, vendorName: string, companyId: string) {
+    const [masterProducts, copyProducts] = await Promise.all([
+      this.productRepo.findByVendorId(masterId),
+      this.productRepo.findByVendorId(copyId, companyId),
+    ]);
+    const plan = planProductSync(masterProducts, copyProducts, vendorName);
+
+    if (plan.toCreate.length > 0) {
+      await this.productRepo.bulkCreate(
+        plan.toCreate.map((product) => ({
+          name: product.name,
+          code: product.code,
+          price: product.price,
+          currency: product.currency,
+          description: product.description,
+          vendorName,
+          sourceProductId: product._id!.toString(),
+          createdAt: Timestamp.now(),
+        })) as any,
+        copyId,
+        companyId
+      );
+    }
+    const now = Timestamp.now();
+    await this.productRepo.bulkSetFields(
+      plan.toUpdate.map((update) => ({ ...update, set: { ...update.set, updatedAt: now } })),
+      companyId
+    );
+    if (plan.toDelete.length > 0) {
+      await this.productRepo.bulkDelete(plan.toDelete, copyId, companyId);
+    }
+
+    return { created: plan.toCreate.length, updated: plan.toUpdate.length, deleted: plan.toDelete.length };
+  }
+
+  private async syncDocuments(masterId: string, copyId: string, companyId: string) {
+    const [masterDocuments, copyDocuments] = await Promise.all([
+      this.documentRepo.findAllByVendorId(masterId),
+      this.documentRepo.findAllByVendorId(copyId, companyId),
+    ]);
+    const plan = planDocumentSync(masterDocuments, copyDocuments);
+
+    for (const sourceDocumentId of plan.toCreate) {
+      const source = await this.documentRepo.findById(sourceDocumentId);
+      if (!source) continue;
+      const { _id, vendorId, ...document } = source;
+      await this.documentRepo.create(
+        { ...document, uploadedAt: Timestamp.now(), sourceDocumentId } as any,
+        copyId,
+        companyId
+      );
+    }
+    for (const link of plan.toLink) {
+      await this.documentRepo.setSourceDocumentId(link.documentId, link.sourceDocumentId, companyId);
+    }
+    for (const documentId of plan.toDelete) {
+      await this.documentRepo.delete(documentId, companyId);
+    }
+
+    return { created: plan.toCreate.length, deleted: plan.toDelete.length };
+  }
+
+  /** Master'ın kopyalandığı firmalar; eski kopyalar ilk sorguda adla bulunup bağlanır. */
+  private async getCopiedCompanyIds(master: Vendor): Promise<string[]> {
+    if (master.copiedToCompanyIds !== undefined) return master.copiedToCompanyIds;
+    await this.linkLegacyCopies([master]);
+    return (await this.vendorRepo.findById(master._id!.toString()))?.copiedToCompanyIds ?? [];
+  }
+
+  /**
+   * `sourceVendorId` gelmeden önce yapılmış kopyaları bir kereliğine bağlar: her firmada master ile
+   * aynı adlı tedarikçiyi, ürünlerini (kod+ad) ve belgelerini (dosya adı+boyut) master'a bağlar.
+   * Değerlere dokunmaz; yalnızca bağ yazılır, sonraki değişiklikler yansır.
+   */
+  private async linkLegacyCopies(masters: Vendor[]): Promise<void> {
+    const pending = masters.filter((vendor) => vendor.copiedToCompanyIds === undefined);
+    if (pending.length === 0) return;
+
+    const found = new Map<string, string[]>(pending.map((vendor) => [vendor._id!.toString(), []]));
+    const companies = await this.repository.findAllCompanies();
+
+    for (const company of companies) {
+      const companyId = company._id!.toString();
+      try {
+        const companyVendors = await this.vendorRepo.findAll(companyId);
+        for (const master of pending) {
+          const masterId = master._id!.toString();
+          const copy =
+            companyVendors.find((v) => v.sourceVendorId === masterId) ??
+            companyVendors.find((v) => !v.sourceVendorId && sameVendorName(v.name, master.name));
+          if (!copy) continue;
+
+          found.get(masterId)!.push(companyId);
+          const copyId = copy._id!.toString();
+          if (copy.sourceVendorId !== masterId) {
+            await this.vendorRepo.setFields(copyId, { sourceVendorId: masterId }, [], companyId);
+          }
+
+          const [masterProducts, copyProducts] = await Promise.all([
+            this.productRepo.findByVendorId(masterId),
+            this.productRepo.findByVendorId(copyId, companyId),
+          ]);
+          const links = planProductSync(masterProducts, copyProducts, copy.name).toUpdate
+            .filter((update) => update.set.sourceProductId)
+            .map((update) => ({ productId: update.productId, set: { sourceProductId: update.set.sourceProductId }, unset: [] }));
+          await this.productRepo.bulkSetFields(links, companyId);
+
+          const [masterDocuments, copyDocuments] = await Promise.all([
+            this.documentRepo.findAllByVendorId(masterId),
+            this.documentRepo.findAllByVendorId(copyId, companyId),
+          ]);
+          for (const link of planDocumentSync(masterDocuments, copyDocuments).toLink) {
+            await this.documentRepo.setSourceDocumentId(link.documentId, link.sourceDocumentId, companyId);
+          }
+        }
+      } catch (error) {
+        logger.error("Failed to link legacy vendor copies", error, { companyId });
+      }
+    }
+
+    for (const [masterId, companyIds] of found) {
+      await this.vendorRepo.setCopiedCompanies(masterId, companyIds);
+    }
+    logger.info("Legacy vendor copies linked", { vendors: found.size });
   }
 
   // =====================
+  // VENDOR DOCUMENTS (GLOBAL)
+  // =====================
 
+  async listVendorDocuments(vendorId: string): Promise<VendorDocumentMetadata[]> {
+    return await this.documentRepo.findAllByVendorId(vendorId);
+  }
+
+  async uploadVendorDocument(
+    vendorId: string,
+    uploader: { id: string; name: string },
+    file: { filename: string; mimeType: string; data: Buffer; title?: string; description?: string }
+  ): Promise<VendorDocumentMetadata> {
+    await this.getCopiedCompanyIds(await this.findMasterVendor(vendorId));
+
+    if (!ALLOWED_DOCUMENT_MIME_TYPES.includes(file.mimeType as any)) {
+      throw new AppError(400, "Invalid file type. Only PDF and Excel files are allowed.", "INVALID_FILE_TYPE");
+    }
+
+    const created = await this.documentRepo.create(
+      {
+        title: file.title || file.filename,
+        description: file.description || "",
+        uploadedAt: Timestamp.now(),
+        uploaderId: uploader.id,
+        uploaderName: uploader.name,
+        filename: file.filename,
+        mimeType: file.mimeType,
+        size: file.data.length,
+        data: new Binary(file.data),
+      } as any,
+      vendorId
+    );
+
+    await this.propagateVendor(vendorId);
+    const { data, ...metadata } = created;
+    return metadata;
+  }
+
+  async deleteVendorDocument(documentId: string): Promise<void> {
+    const document = await this.documentRepo.findById(documentId);
+    if (!document) {
+      throw new AppError(404, "Document not found", "DOCUMENT_NOT_FOUND");
+    }
+    const vendorId = document.vendorId.toString();
+    await this.getCopiedCompanyIds(await this.findMasterVendor(vendorId));
+
+    await this.documentRepo.delete(documentId);
+    await this.propagateVendor(vendorId);
+  }
+
+  // =====================
   // PRODUCT MANAGEMENT (GLOBAL)
   // =====================
+  // Her değişiklikten önce eski kopyalar bağlanır (ürün adı/kodu değişmeden),
+  // sonra değişiklik kopyalara yansıtılır.
+
+  private async prepareVendorChange(vendorId: string): Promise<Vendor> {
+    const vendor = await this.findMasterVendor(vendorId);
+    await this.getCopiedCompanyIds(vendor);
+    return vendor;
+  }
+
+  private async findMasterProduct(productId: string): Promise<Product> {
+    const product = await this.productRepo.findById(productId);
+    if (!product) {
+      throw new AppError(404, "Product not found", "PRODUCT_NOT_FOUND");
+    }
+    return product;
+  }
 
   async createProduct(
     vendorId: string,
     data: Pick<Product, "name" | "code" | "price" | "currency" | "description">
   ): Promise<Product> {
-    const vendor = await this.vendorRepo.findById(vendorId);
-    if (!vendor) {
-      throw new AppError(404, "Vendor not found", "VENDOR_NOT_FOUND");
-    }
+    const vendor = await this.prepareVendorChange(vendorId);
 
     const productData: Omit<Product, "_id" | "vendorId"> & { vendorName?: string } = {
       ...data,
@@ -521,38 +608,53 @@ export class ManagementService {
       createdAt: Timestamp.now(),
     };
 
-    return await this.productRepo.create(productData as any, vendorId);
+    const product = await this.productRepo.create(productData as any, vendorId);
+    await this.propagateVendor(vendorId);
+    return product;
   }
 
   async updateProduct(
     productId: string,
     data: Partial<Pick<Product, "name" | "code" | "price" | "currency" | "description">>
   ): Promise<Product> {
-    const updated = await this.productRepo.update(productId, data);
+    const vendorId = (await this.findMasterProduct(productId)).vendorId?.toString();
+    if (vendorId) await this.prepareVendorChange(vendorId);
+
+    // Boşaltılan alan (ör. açıklama) kayıttan silinir
+    const set: Partial<Product> = { updatedAt: Timestamp.now() };
+    const unset: string[] = [];
+    for (const [field, value] of Object.entries(data)) {
+      if (value === undefined) unset.push(field);
+      else (set as Record<string, unknown>)[field] = value;
+    }
+    await this.productRepo.bulkSetFields([{ productId, set, unset }]);
+    const updated = await this.productRepo.findById(productId);
     if (!updated) {
       throw new AppError(404, "Product not found", "PRODUCT_NOT_FOUND");
     }
 
+    if (vendorId) await this.propagateVendor(vendorId);
     return updated;
   }
 
   async deleteProduct(productId: string): Promise<void> {
+    const vendorId = (await this.findMasterProduct(productId)).vendorId?.toString();
+    if (vendorId) await this.prepareVendorChange(vendorId);
+
     const deleted = await this.productRepo.delete(productId);
     if (!deleted) {
       throw new AppError(404, "Product not found", "PRODUCT_NOT_FOUND");
     }
 
     logger.info("Product deleted", { productId });
+    if (vendorId) await this.propagateVendor(vendorId);
   }
 
   async bulkCreateProducts(
     vendorId: string,
     products: Pick<Product, "name" | "code" | "price" | "currency" | "description">[]
   ): Promise<Product[]> {
-    const vendor = await this.vendorRepo.findById(vendorId);
-    if (!vendor) {
-      throw new AppError(404, "Vendor not found", "VENDOR_NOT_FOUND");
-    }
+    const vendor = await this.prepareVendorChange(vendorId);
 
     const productsData = products.map((p) => ({
       ...p,
@@ -560,15 +662,19 @@ export class ManagementService {
       createdAt: Timestamp.now(),
     }));
 
-    return await this.productRepo.bulkCreate(productsData as any, vendorId);
+    const created = await this.productRepo.bulkCreate(productsData as any, vendorId);
+    await this.propagateVendor(vendorId);
+    return created;
   }
 
   async bulkDeleteProducts(
     vendorId: string,
     productIds: string[]
   ): Promise<number> {
+    await this.prepareVendorChange(vendorId);
     const deletedCount = await this.productRepo.bulkDelete(productIds, vendorId);
     logger.info("Products bulk deleted", { vendorId, requestedCount: productIds.length, deletedCount });
+    await this.propagateVendor(vendorId);
     return deletedCount;
   }
 
@@ -576,8 +682,14 @@ export class ManagementService {
     vendorId: string,
     updates: { productId: string; data: Partial<Pick<Product, "name" | "code" | "price" | "currency" | "description">> }[]
   ): Promise<number> {
-    const modifiedCount = await this.productRepo.bulkUpdate(updates, vendorId);
+    await this.prepareVendorChange(vendorId);
+    const now = Timestamp.now();
+    const modifiedCount = await this.productRepo.bulkUpdate(
+      updates.map((update) => ({ ...update, data: { ...update.data, updatedAt: now } })),
+      vendorId
+    );
     logger.info("Products bulk updated", { vendorId, requestedCount: updates.length, modifiedCount });
+    await this.propagateVendor(vendorId);
     return modifiedCount;
   }
 

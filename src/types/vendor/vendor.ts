@@ -17,6 +17,10 @@ export const vendorBaseSchema = z.object({
     .max(1000, 'Max 1000 karakter')
     .optional(),
   createdAt: timestampSchema,
+  /** Firma kopyasında: kopyalandığı master (global) tedarikçinin id'si. Master güncellenince bu kopya da güncellenir. */
+  sourceVendorId: z.string().optional(),
+  /** Master tedarikçide: kopyalandığı firmalar. Tanımsızsa eski kopyalar henüz adla eşleştirilmemiştir. */
+  copiedToCompanyIds: z.array(z.string()).optional(),
 });
 
 // Full schema with refinements

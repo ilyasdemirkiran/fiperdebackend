@@ -1,5 +1,4 @@
 import { VendorRepository } from "@/repositories/vendor.repository";
-import { VendorPermissionRepository } from "@/repositories/vendor-permission.repository";
 import { ProductRepository } from "@/repositories/product.repository";
 import { VendorDocumentRepository } from "@/repositories/vendor-document.repository";
 import { VendorPriceRateRepository } from "@/repositories/vendor-price-rate.repository";
@@ -16,20 +15,17 @@ import { Binary, ObjectId } from "mongodb";
 
 export class VendorService {
   private repository: VendorRepository;
-  private permissionRepository: VendorPermissionRepository;
   private productRepository: ProductRepository;
   private documentRepository: VendorDocumentRepository;
   private priceRateRepository: VendorPriceRateRepository;
 
   constructor(
     repository?: VendorRepository,
-    permissionRepository?: VendorPermissionRepository,
     productRepository?: ProductRepository,
     documentRepository?: VendorDocumentRepository,
     priceRateRepository?: VendorPriceRateRepository
   ) {
     this.repository = repository ?? new VendorRepository();
-    this.permissionRepository = permissionRepository ?? new VendorPermissionRepository();
     this.productRepository = productRepository ?? new ProductRepository();
     this.documentRepository = documentRepository ?? new VendorDocumentRepository();
     this.priceRateRepository = priceRateRepository ?? new VendorPriceRateRepository();
@@ -127,46 +123,6 @@ export class VendorService {
 
   async listAllGlobalVendors(): Promise<Vendor[]> {
     return await this.repository.findAll();
-  }
-
-  // ========== PERMISSION MANAGEMENT (LEGACY / MANAGEMENT COMPAT) ==========
-
-  async grantPermission(role: UserRole, vendorId: string, companyId: string): Promise<void> {
-    this.assertSudo(role);
-
-    const vendorExists = await this.repository.exists(vendorId);
-    if (!vendorExists) {
-      throw new AppError(404, "Vendor not found", "VENDOR_NOT_FOUND");
-    }
-
-    const hasPermission = await this.permissionRepository.hasPermission(vendorId, companyId);
-    if (hasPermission) {
-      throw new AppError(409, "Permission already exists", "PERMISSION_EXISTS");
-    }
-
-    await this.permissionRepository.addPermission(vendorId, companyId);
-    logger.info("Vendor permission granted", { vendorId, companyId });
-  }
-
-  async revokePermission(role: UserRole, vendorId: string, companyId: string): Promise<void> {
-    this.assertSudo(role);
-
-    const deleted = await this.permissionRepository.removePermission(vendorId, companyId);
-
-    if (!deleted) {
-      throw new AppError(404, "Permission not found", "PERMISSION_NOT_FOUND");
-    }
-
-    logger.info("Vendor permission revoked", { vendorId, companyId });
-  }
-
-  async getCompaniesForVendor(vendorId: string): Promise<string[]> {
-    const vendorExists = await this.repository.exists(vendorId);
-    if (!vendorExists) {
-      throw new AppError(404, "Vendor not found", "VENDOR_NOT_FOUND");
-    }
-
-    return await this.permissionRepository.getCompanyIdsForVendor(vendorId);
   }
 
   // ========== PRICE RATE MANAGEMENT ==========

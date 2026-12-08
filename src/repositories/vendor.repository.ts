@@ -91,6 +91,51 @@ export class VendorRepository {
     }
   }
 
+  /** Alanları yazar ve verilenleri siler (boşaltılan telefon/adres vb. kopyadan da kalksın diye). */
+  async setFields(
+    id: string,
+    set: Partial<Vendor>,
+    unset: string[],
+    companyId?: string
+  ): Promise<Vendor | null> {
+    const update: Record<string, unknown> = { $set: set };
+    if (unset.length > 0) {
+      update.$unset = Object.fromEntries(unset.map((field) => [field, ""]));
+    }
+    return await this.getCollection(companyId).findOneAndUpdate(
+      { _id: new ObjectId(id) },
+      update,
+      { returnDocument: "after" }
+    );
+  }
+
+  /** Firma veritabanında bu master tedarikçiden kopyalanmış tedarikçi. */
+  async findBySourceVendorId(sourceVendorId: string, companyId: string): Promise<Vendor | null> {
+    return await this.getCollection(companyId).findOne({ sourceVendorId });
+  }
+
+  /** Master tedarikçinin kopyalandığı firmalar listesine ekler / çıkarır. */
+  async addCopiedCompany(id: string, companyId: string): Promise<void> {
+    await this.getCollection().updateOne(
+      { _id: new ObjectId(id) },
+      { $addToSet: { copiedToCompanyIds: companyId } }
+    );
+  }
+
+  async removeCopiedCompany(id: string, companyId: string): Promise<void> {
+    await this.getCollection().updateOne(
+      { _id: new ObjectId(id) },
+      { $pull: { copiedToCompanyIds: companyId } }
+    );
+  }
+
+  async setCopiedCompanies(id: string, companyIds: string[]): Promise<void> {
+    await this.getCollection().updateOne(
+      { _id: new ObjectId(id) },
+      { $set: { copiedToCompanyIds: companyIds } }
+    );
+  }
+
   async exists(id: string, companyId?: string): Promise<boolean> {
     try {
       const collection = this.getCollection(companyId);

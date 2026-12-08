@@ -126,35 +126,3 @@ vendorRoutes.delete("/:id", async (c) => {
   return c.json(successResponse({ message: "Vendor deleted successfully" }));
 });
 
-// ========== PERMISSION MANAGEMENT (OPTIONAL / SUDO) ==========
-
-// POST /api/vendors/:id/permissions/:companyId - Grant access (sudo only)
-vendorRoutes.post("/:id/permissions/:companyId", async (c) => {
-  const user = c.get("user");
-  const vendorId = c.req.param("id");
-  const companyId = c.req.param("companyId");
-
-  await getService().grantPermission(user.role, vendorId, companyId);
-
-  return c.json(successResponse({ message: "Permission granted successfully" }), 201);
-});
-
-// DELETE /api/vendors/:id/permissions/:companyId - Revoke access (sudo only)
-vendorRoutes.delete("/:id/permissions/:companyId", async (c) => {
-  const user = c.get("user");
-  const vendorId = c.req.param("id");
-  const companyId = c.req.param("companyId");
-
-  await getService().revokePermission(user.role, vendorId, companyId);
-
-  return c.json(successResponse({ message: "Permission revoked successfully" }));
-});
-
-// GET /api/vendors/:id/permissions - List companies with access
-vendorRoutes.get("/:id/permissions", async (c) => {
-  const vendorId = c.req.param("id");
-
-  const companyIds = await getService().getCompaniesForVendor(vendorId);
-
-  return c.json(successResponse({ companyIds }));
-});

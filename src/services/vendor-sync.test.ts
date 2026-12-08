@@ -1,0 +1,57 @@
+import { describe, expect, it } from "bun:test";
+import { ObjectId } from "mongodb";
+import { diffFields, planDocumentSync, planProductSync, vendorPatch } from "./vendor-sync";
+
+const product = (data: Record<string, unknown>) =>
+  ({ _id: new ObjectId(), currency: "TRY", price: 10, createdAt: {}, ...data }) as any;
+
+describe("vendor-sync", () => {
+  it("diffFields sets changed values and unsets emptied ones", () => {
+    const patch = diffFields({ name: "A", phone: undefined } as any, { name: "B", phone: "+90" } as any, ["name", "phone"]);
+    expect(patch.set).toEqual({ name: "A" });
+    expect(patch.unset).toEqual(["phone"]);
+  });
+
+  it("vendorPatch links the copy to its master", () => {
+    const master = { _id: new ObjectId(), name: "V" } as any;
+    const patch = vendorPatch(master, { _id: new ObjectId(), name: "V" } as any);
+    expect(patch.set.sourceVendorId).toBe(master._id.toString());
+  });
+
+  it("planProductSync creates, updates linked, links legacy, deletes removed and keeps company-own", () => {
+    const kept = product({ name: "Fiyat", code: "F1", price: 5 });
+    const renamed = product({ name: "Yeni Ad", code: "R1" });
+    const added = product({ name: "Eklenen", code: "E1" });
+    const legacyMaster = product({ name: "Eski", code: "L1", price: 20 });
+
+    const copies = [
+      product({ name: "Fiyat", code: "F1", price: 4, sourceProductId: kept._id.toString(), vendorName: "V" }),
+      product({ name: "Eski Ad", code: "R1", sourceProductId: renamed._id.toString(), vendorName: "V" }),
+      product({ name: "eski ", code: "l1", price: 15, vendorName: "V" }), // eski kopya: kod+ad ile eşleşir
+      product({ name: "Silinen", code: "S1", sourceProductId: new ObjectId().toString(), vendorName: "V" }),
+      product({ name: "Firmanın", code: "O1", vendorName: "V" }), // firmanın kendi ürünü
+    ];
+
+    const plan = planProductSync([kept, renamed, added, legacyMaster], copies, "V");
+    expect(plan.toCreate.map((p) => p.code)).toEqual(["E1"]);
+    expect(plan.toDelete).toEqual([copies[3]._id.toString()]);
+    expect(plan.toUpdate).toHaveLength(3);
+    const legacyUpdate = plan.toUpdate.find((u) => u.productId === copies[2]._id.toString())!;
+    expect(legacyUpdate.set.sourceProductId).toBe(legacyMaster._id.toString());
+    expect(legacyUpdate.set.price).toBe(20);
+  });
+
+  it("planDocumentSync copies new, links legacy and deletes removed", () => {
+    const masterA = { _id: new ObjectId(), filename: "a.pdf", size: 1 } as any;
+    const masterB = { _id: new ObjectId(), filename: "b.pdf", size: 2 } as any;
+    const copies = [
+      { _id: new ObjectId(), filename: "a.pdf", size: 1 },
+      { _id: new ObjectId(), filename: "x.pdf", size: 3, sourceDocumentId: new ObjectId().toString() },
+    ] as any[];
+
+    const plan = planDocumentSync([masterA, masterB], copies);
+    expect(plan.toCreate).toEqual([masterB._id.toString()]);
+    expect(plan.toLink).toEqual([{ documentId: copies[0]._id.toString(), sourceDocumentId: masterA._id.toString() }]);
+    expect(plan.toDelete).toEqual([copies[1]._id.toString()]);
+  });
+});

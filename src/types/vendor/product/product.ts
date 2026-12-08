@@ -16,6 +16,8 @@ export const productSchema = z.object({
   description: z.string().min(2, "Min 2 karakter").max(1000, "Max 1000 karakter").optional(),
   /** Computed response field: price * (1 + rate/100). Not stored in DB. */
   priceWithRate: z.number().optional(),
+  /** Firma kopyasında: kopyalandığı master ürünün id'si. */
+  sourceProductId: z.string().optional(),
   createdAt: timestampSchema,
   updatedAt: timestampSchema.optional(),
 });

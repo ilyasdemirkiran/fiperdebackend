@@ -7,7 +7,6 @@ import type {Product} from "@/types/vendor/product/product";
 import type {CompanyInvite} from "@/types/company/company_invite";
 import type {Subscription} from "@/types/subscription/subscription";
 import type {VendorDocument} from "@/types/vendor/vendor_document";
-import type {VendorPermission} from "@/types/vendor/vendor_permission";
 import type {VendorPriceRate} from "@/types/vendor/vendor_price_rate";
 import type {CompanyNoteDb} from "@/types/company/company_note";
 import type {UserCredentials} from "@/types/user/user_credentials";
@@ -23,7 +22,6 @@ export const CORE_COLLECTIONS = {
   vendors: {
     vendors: "vendors",
     documents: "vendor_documents",
-    permissions: "vendor_permissions",
     price_rates: "vendor_price_rates",
   },
   products: "products",
@@ -63,10 +61,6 @@ export function getVendorDocumentsCollection(): Collection<VendorDocument> {
 
 export function getCompanyVendorDocumentsCollection(companyId: string): Collection<VendorDocument> {
   return getDatabaseForCompany(companyId).collection<VendorDocument>(CORE_COLLECTIONS.vendors.documents);
-}
-
-export function getVendorPermissionCollection(): Collection<VendorPermission> {
-  return getGlobalVendorDatabase().collection<VendorPermission>(CORE_COLLECTIONS.vendors.permissions);
 }
 
 export function getVendorPriceRateCollection(companyId: string): Collection<VendorPriceRate> {

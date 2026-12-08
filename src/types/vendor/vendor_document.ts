@@ -27,6 +27,8 @@ export const vendorDocumentSchema = z.object({
   mimeType: z.enum(ALLOWED_DOCUMENT_MIME_TYPES),
   size: z.number(), // bytes
   data: z.custom<Binary>(), // Binary data stored in MongoDB
+  /** Firma kopyasında: kopyalandığı master belgenin id'si. */
+  sourceDocumentId: z.string().optional(),
 });
 
 export type VendorDocument = z.infer<typeof vendorDocumentSchema>;
