@@ -28,6 +28,7 @@ import { subscriptionRoutes } from "@/routes/subscription.routes";
 import { updateRoutes } from "@/routes/update.routes";
 import { scheduleRoutes } from "@/routes/schedule.routes";
 import { presenceRoutes } from "@/routes/presence.routes";
+import { bumpCatalogVersionOnWrite } from "@/middleware/catalog-version";
 import { logger as honoLogger } from "hono/logger";
 
 const app = new Hono();
@@ -103,6 +104,11 @@ app.route("/api/customers", saleRoutes);
 app.route("/api/customers", customerNoteRoutes);
 app.route("/api/customers", customerRoutes);
 app.route("/api/labels", labelRoutes);
+
+// Katalog yazmaları firmanın katalog sürümünü artırır (uygulama heartbeat'te görüp listeleri yeniler)
+for (const path of ["/api/vendors/*", "/api/products/*", "/api/vendor-price-rates/*"]) {
+  app.use(path, bumpCatalogVersionOnWrite());
+}
 
 app.route("/api/vendors", vendorRoutes);
 app.route("/api/vendors", vendorAttachmentRoutes);

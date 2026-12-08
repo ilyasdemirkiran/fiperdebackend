@@ -34,6 +34,29 @@ export class CompanyRepository {
     }
   }
 
+  /** Firmanın katalog sürümü (hiç değişmediyse 0). Yalnızca tek alan okunur: her heartbeat'te çağrılır. */
+  async getCatalogVersion(companyId: string): Promise<number> {
+    if (!ObjectId.isValid(companyId)) return 0;
+    const doc = await this.getCollection().findOne(
+      {_id: new ObjectId(companyId)} as any,
+      {projection: {catalogVersion: 1}},
+    );
+    return doc?.catalogVersion ?? 0;
+  }
+
+  /** Katalog değişti: sürümü şimdiki zamana çek (aynı ms'de ikinci değişiklik de sürümü değiştirsin). */
+  async bumpCatalogVersion(companyId: string): Promise<void> {
+    if (!ObjectId.isValid(companyId)) return;
+    try {
+      const now = Date.now();
+      await this.getCollection().updateOne({_id: new ObjectId(companyId)} as any, [
+        {$set: {catalogVersion: {$max: [now, {$add: [{$ifNull: ["$catalogVersion", 0]}, 1]}]}}},
+      ]);
+    } catch (error) {
+      logger.error("Failed to bump catalog version", error, {companyId});
+    }
+  }
+
   async findByIds(ids: string[]): Promise<Company[]> {
     try {
       const docs = await this.getCollection()

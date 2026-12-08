@@ -12,6 +12,8 @@ export const companySchema = z.object({
   isDemo: z.boolean().default(false),
   logoOriginalFileId: z.custom<ObjectId>().nullable().optional(),
   logoMiniFileId: z.custom<ObjectId>().nullable().optional(),
+  /** Tedarikçi/ürün kataloğu her değiştiğinde artar (ms); uygulama heartbeat'te görüp listeleri yeniler */
+  catalogVersion: z.number().optional(),
 });
 
 export type Company = z.infer<typeof companySchema>;

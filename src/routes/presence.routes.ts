@@ -2,10 +2,13 @@ import { Hono } from "hono";
 import type { Env } from "@/types/hono";
 import { authMiddleware } from "@/middleware/auth";
 import { presenceService } from "@/services/presence.service";
+import { CompanyRepository } from "@/repositories/company.repository";
 import { successResponse } from "@/utils/response";
 import { z } from "zod";
 
 export const presenceRoutes = new Hono<Env>();
+
+const companyRepo = new CompanyRepository();
 
 presenceRoutes.use("*", authMiddleware);
 
@@ -43,10 +46,14 @@ presenceRoutes.post("/heartbeat", async (c) => {
     role: user.role,
   });
 
+  // Uygulama bu sürüm değişince tedarikçi/ürün listelerini yeniden çeker (polling yerine)
+  const catalogVersion = user.companyId ? await companyRepo.getCatalogVersion(user.companyId) : 0;
+
   return c.json(
     successResponse({
       recorded: true,
       timestamp: Date.now(),
+      catalogVersion,
     })
   );
 });

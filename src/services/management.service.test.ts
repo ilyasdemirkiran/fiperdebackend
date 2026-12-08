@@ -44,6 +44,7 @@ describe("ManagementService", () => {
 
     mockCompanyRepo = {
       findById: mock(),
+      bumpCatalogVersion: mock(async () => {}),
       setDemoCompany: mock(),
     };
 

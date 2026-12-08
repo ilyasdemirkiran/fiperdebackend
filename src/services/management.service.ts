@@ -394,6 +394,8 @@ export class ManagementService {
     const products = await this.syncProducts(masterId, copyId, master.name, companyId);
     const documents = await this.syncDocuments(masterId, copyId, companyId);
     await this.vendorRepo.addCopiedCompany(masterId, companyId);
+    // Firmadaki açık uygulamalar bir sonraki heartbeat'te listelerini yenilesin
+    await this.companyRepo.bumpCatalogVersion(companyId);
 
     logger.info("Vendor synced to company", { masterId, companyId, copyId, created, products, documents });
     return { companyId, vendorId: copyId, created, products, documents };
