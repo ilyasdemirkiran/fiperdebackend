@@ -149,8 +149,10 @@ export class CustomerService {
 
           // Teklifler silinmez, müşteri bağlantısı kaldırılır (müşteri adı teklifte kalır)
           const unlinkedQuotesCount = await new QuoteRepository().unlinkCustomer(companyId, id, session);
+          // Randevu görevleri de silinmez; müşteri bağlantısı kaldırılır
+          const unlinkedDaysCount = await this.scheduleRepository.unlinkCustomer(companyId, id, session);
 
-          logger.info(`Deleted ${deletedImagesCount} images, ${deletedSalesCount} sales, ${deletedNotesCount} notes and unlinked ${unlinkedQuotesCount} quotes for customer ${id}`, {companyId});
+          logger.info(`Deleted ${deletedImagesCount} images, ${deletedSalesCount} sales, ${deletedNotesCount} notes unlinked ${unlinkedQuotesCount} quotes and ${unlinkedDaysCount} schedule days for customer ${id}`, {companyId});
         });
 
         logger.info("Customer and associated images permanently deleted (hard delete)", {id, companyId, userRole});

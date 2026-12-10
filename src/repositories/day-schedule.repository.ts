@@ -1,4 +1,4 @@
-import {Collection, type Document, ObjectId} from "mongodb";
+import {type ClientSession, Collection, type Document, ObjectId} from "mongodb";
 import type {DayScheduleDb, ScheduleTask, TaskNote} from "@/types/schedule/schedule";
 import {getDaySchedulesCollection} from "@/repositories/collections/schedule.collections";
 import {logger} from "@/utils/logger";
@@ -321,6 +321,18 @@ export class DayScheduleRepository {
       logger.error("Failed to aggregate year tasks", error);
       throw error;
     }
+  }
+
+  /** Silinen müşterinin görevlerinden müşteri bağlantısını kaldırır; görevler takvimde kalır */
+  async unlinkCustomer(companyId: string, customerId: string, session?: ClientSession): Promise<number> {
+    const ids: unknown[] = [customerId];
+    if (ObjectId.isValid(customerId)) ids.push(new ObjectId(customerId));
+    const result = await this.getCollection(companyId).updateMany(
+      {"tasks.customerId": {$in: ids}} as any,
+      {$set: {"tasks.$[t].customerId": null}} as any,
+      {arrayFilters: [{"t.customerId": {$in: ids}}], session}
+    );
+    return result.modifiedCount;
   }
 
   async getTasksByCustomerId(companyId: string, customerId: string): Promise<CustomerTaskItem[]> {

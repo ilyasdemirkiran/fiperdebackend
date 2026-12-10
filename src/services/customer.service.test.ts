@@ -33,6 +33,7 @@ describe("CustomerService Unit Tests", () => {
     };
 
     mockScheduleRepo = {
+      unlinkCustomer: mock().mockResolvedValue(0),
       getTasksByCustomerId: mock(),
     };
 
@@ -196,6 +197,7 @@ describe("CustomerService Unit Tests", () => {
 
       expect(mockCustomerRepo.delete).toHaveBeenCalledWith(companyId, customerId, mockSession);
       expect(unlinkSpy).toHaveBeenCalledWith(companyId, customerId, mockSession);
+      expect(mockScheduleRepo.unlinkCustomer).toHaveBeenCalledWith(companyId, customerId, mockSession);
       expect(mockSession.endSession).toHaveBeenCalled();
     });
 

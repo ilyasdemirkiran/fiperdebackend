@@ -85,6 +85,12 @@ export async function waitForPendingIndexCreations(): Promise<void> {
 }
 
 /**
+ * Demo firmadan yeni firmaya kopyalanmayan koleksiyonlar: demo hesabın kendi kullanım/istek kayıtları.
+ * Kopyalanırsa yeni firma, yönetim panelinde hiç girmediği günlerde ziyaret ve istek almış görünür.
+ */
+export const TENANT_COPY_SKIP = new Set(["page_visits", "api_request_logs"]);
+
+/**
  * Copy all collections and documents from source company DB (e.g. Demo company) to target company DB
  */
 export async function copyTenantDatabase(sourceCompanyId: string, targetCompanyId: string): Promise<void> {
@@ -101,8 +107,8 @@ export async function copyTenantDatabase(sourceCompanyId: string, targetCompanyI
   for (const collInfo of collections) {
     const collName = collInfo.name;
 
-    // Skip system collections
-    if (collName.startsWith("system.")) {
+    // Sistem koleksiyonları, view'lar ve demo firmanın kendi kullanım kayıtları kopyalanmaz
+    if (collName.startsWith("system.") || collInfo.type === "view" || TENANT_COPY_SKIP.has(collName)) {
       continue;
     }
 
@@ -114,6 +120,9 @@ export async function copyTenantDatabase(sourceCompanyId: string, targetCompanyI
       await targetCollection.insertMany(docs as any);
     }
   }
+
+  // Teklifler firma kimliğini kendi içinde de taşıyor; kopyalar yeni firmaya ait olsun
+  await targetDb.collection("quotes").updateMany({}, {$set: {companyId: targetCompanyId}});
 
   // Ensure standard indexes are created for target DB
   await createIndexesForCompany(targetDb);
