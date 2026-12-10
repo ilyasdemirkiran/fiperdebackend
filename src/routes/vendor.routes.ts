@@ -43,6 +43,11 @@ const createVendorSchema = z.object({
     .max(1000)
     .optional()
     .transform((val) => (val && val.trim() !== "" ? val : undefined)),
+  description: z
+    .string()
+    .max(2000)
+    .optional()
+    .transform((val) => (val && val.trim() !== "" ? val : undefined)),
 });
 
 const updateVendorSchema = createVendorSchema.partial();

@@ -12,7 +12,7 @@ import type { VendorDocumentMetadata } from "@/types/vendor/vendor_document";
  * Firmanın kendi eklediği (bağsız ve eşleşmeyen) ürün ve belgelere dokunulmaz.
  */
 
-export const SYNCED_VENDOR_FIELDS = ["name", "phone", "city", "district", "address"] as const;
+export const SYNCED_VENDOR_FIELDS = ["name", "phone", "city", "district", "address", "description"] as const;
 export const SYNCED_PRODUCT_FIELDS = ["name", "code", "price", "currency", "description"] as const;
 
 export type FieldPatch<T> = { set: Partial<T>; unset: string[] };

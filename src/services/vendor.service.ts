@@ -44,7 +44,7 @@ export class VendorService {
    */
   async createVendor(
     companyId: string,
-    data: Pick<Vendor, "name" | "phone" | "city" | "district" | "address">
+    data: Pick<Vendor, "name" | "phone" | "city" | "district" | "address" | "description">
   ): Promise<Vendor> {
     const vendor: Omit<Vendor, "_id"> = {
       name: data.name,
@@ -52,6 +52,7 @@ export class VendorService {
       city: data.city,
       district: data.district,
       address: data.address,
+      description: data.description,
       createdAt: Timestamp.now(),
     };
 
@@ -84,7 +85,7 @@ export class VendorService {
   async updateVendor(
     companyId: string,
     id: string,
-    updates: Partial<Pick<Vendor, "name" | "phone" | "city" | "district" | "address">>
+    updates: Partial<Pick<Vendor, "name" | "phone" | "city" | "district" | "address" | "description">>
   ): Promise<Vendor> {
     const exists = await this.repository.exists(id, companyId);
     if (!exists) {

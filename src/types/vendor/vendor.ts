@@ -16,6 +16,8 @@ export const vendorBaseSchema = z.object({
     .min(2, 'En az 2 karakter gereklidir')
     .max(1000, 'Max 1000 karakter')
     .optional(),
+  /** Serbest açıklama: ek telefonlar, e-posta, web, ürün grubu, kaynak vb. */
+  description: z.string().max(2000, 'Max 2000 karakter').optional(),
   createdAt: timestampSchema,
   /** Firma kopyasında: kopyalandığı master (global) tedarikçinin id'si. Master güncellenince bu kopya da güncellenir. */
   sourceVendorId: z.string().optional(),
@@ -48,4 +50,5 @@ export const vendorInputSchema = z.object({
   city: z.string().max(100).optional().transform(emptyToUndefined),
   district: z.string().max(100).optional().transform(emptyToUndefined),
   address: z.string().max(1000).optional().transform(emptyToUndefined),
+  description: z.string().max(2000).optional().transform(emptyToUndefined),
 });

@@ -18,6 +18,13 @@ describe("vendor-sync", () => {
     expect(patch.set.sourceVendorId).toBe(master._id.toString());
   });
 
+  it("vendorPatch copies the master's description and clears a removed one", () => {
+    const master = { _id: new ObjectId(), name: "V", description: "Web: v.com" } as any;
+    expect(vendorPatch(master, { _id: new ObjectId(), name: "V" } as any).set.description).toBe("Web: v.com");
+    const cleared = vendorPatch({ ...master, description: undefined }, { _id: new ObjectId(), name: "V", description: "eski" } as any);
+    expect(cleared.unset).toContain("description");
+  });
+
   it("planProductSync creates, updates linked, links legacy, deletes removed and keeps company-own", () => {
     const kept = product({ name: "Fiyat", code: "F1", price: 5 });
     const renamed = product({ name: "Yeni Ad", code: "R1" });

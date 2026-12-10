@@ -216,7 +216,7 @@ export class ManagementService {
   }
 
   async createVendor(
-    data: Pick<Vendor, "name" | "phone" | "city" | "district" | "address">
+    data: Pick<Vendor, "name" | "phone" | "city" | "district" | "address" | "description">
   ): Promise<Vendor> {
     const vendor: Omit<Vendor, "_id"> = {
       name: data.name,
@@ -224,6 +224,7 @@ export class ManagementService {
       city: data.city,
       district: data.district,
       address: data.address,
+      description: data.description,
       copiedToCompanyIds: [],
       createdAt: Timestamp.now(),
     };
@@ -233,7 +234,7 @@ export class ManagementService {
 
   async updateVendor(
     vendorId: string,
-    data: Partial<Pick<Vendor, "name" | "phone" | "city" | "district" | "address">>
+    data: Partial<Pick<Vendor, "name" | "phone" | "city" | "district" | "address" | "description">>
   ): Promise<Vendor> {
     // Eski kopyalar adla bulunur: ad değişmeden önce bağla.
     await this.getCopiedCompanyIds(await this.findMasterVendor(vendorId));
@@ -364,6 +365,7 @@ export class ManagementService {
             city: master.city,
             district: master.district,
             address: master.address,
+            description: master.description,
             sourceVendorId: masterId,
             createdAt: Timestamp.now(),
           },
