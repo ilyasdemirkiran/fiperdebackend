@@ -61,9 +61,11 @@ export class PresenceService {
         role: data.role,
       });
 
-      // Eğer sayfa değiştiyse veya ilk defa geliyorsa sayfa ziyaretini kalıcı log olarak kaydet
+      // Sayfa değiştiyse, ilk defa geliyorsa ya da gün döndüyse sayfa ziyaretini kalıcı log olarak kaydet.
+      // Anahtarda gün de var: dün açık bırakılıp bugün aynı sayfada kullanılan uygulama da
+      // o günün ziyaretçisi sayılır (yönetim panelindeki "bugün aktif" süzgeci buna bakar).
       const previousLoggedPath = this.lastLoggedPath.get(data.userId);
-      if (previousLoggedPath !== path && data.companyId) {
+      if (previousLoggedPath !== this.visitKey(path) && data.companyId) {
         await this.recordPageVisit({
           userId: data.userId,
           userName: data.userName,
@@ -77,6 +79,11 @@ export class PresenceService {
     } catch (error) {
       logger.error("Failed to record user presence heartbeat", error);
     }
+  }
+
+  /** Ziyaret tekrarını önleyen anahtar: gün + yol */
+  private visitKey(path: string, day = format(new Date(), "yyyy-MM-dd")): string {
+    return `${day}|${path}`;
   }
 
   async recordPageVisit(data: {
@@ -105,7 +112,7 @@ export class PresenceService {
         createdAt: Timestamp.now(),
       });
 
-      this.lastLoggedPath.set(data.userId, data.path);
+      this.lastLoggedPath.set(data.userId, this.visitKey(data.path, today));
     } catch (error) {
       logger.error("Failed to record page visit", error, {
         userId: data.userId,

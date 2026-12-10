@@ -1,4 +1,4 @@
-import { describe, expect, it, mock, beforeEach, spyOn } from "bun:test";
+import { describe, expect, it, mock, beforeEach, spyOn, setSystemTime, afterEach } from "bun:test";
 import { PresenceService } from "./presence.service";
 import * as customerCollections from "@/repositories/collections/customer.collections";
 import { logger } from "@/utils/logger";
@@ -101,6 +101,35 @@ describe("PresenceService Unit Tests", () => {
 
       expect(mockInsertOne).toHaveBeenCalledTimes(2);
       expect(mockInsertOne.mock.calls[1]![0].path).toBe("/sales");
+    });
+
+    describe("across midnight", () => {
+      afterEach(() => setSystemTime());
+
+      it("logs the first heartbeat of a new day even on the same path", async () => {
+        const beat = () =>
+          presenceService.recordHeartbeat({
+            userId: "user-1",
+            userName: "Ahmet Yılmaz",
+            companyId: "comp-1",
+            currentPath: "/dashboard",
+            platform: "ios",
+            role: "user",
+          });
+
+        setSystemTime(new Date(2026, 11, 9, 23, 59));
+        await beat();
+        await beat();
+        expect(mockInsertOne).toHaveBeenCalledTimes(1);
+        expect(mockInsertOne.mock.calls[0]![0].date).toBe("2026-12-09");
+
+        // Uygulama gece açık kaldı, ertesi gün aynı sayfadan devam ediliyor
+        setSystemTime(new Date(2026, 11, 10, 9, 15));
+        await beat();
+        await beat();
+        expect(mockInsertOne).toHaveBeenCalledTimes(2);
+        expect(mockInsertOne.mock.calls[1]![0].date).toBe("2026-12-10");
+      });
     });
   });
 
