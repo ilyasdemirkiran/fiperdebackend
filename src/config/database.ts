@@ -127,6 +127,11 @@ export async function dropCompanyDatabase(companyId: string): Promise<boolean> {
     throw new Error("Database not connected");
   }
 
+  // Geçersiz kimlikle "fi_null"/"fi_undefined" gibi ortak bir veritabanına dokunma
+  if (!isValidCompanyId(companyId)) {
+    throw new AppError(400, "Invalid company id", "INVALID_COMPANY_ID");
+  }
+
   const dbName = `fi_${companyId}`;
   try {
     const db = client.db(dbName);
