@@ -31,6 +31,7 @@ describe("VendorService Unit Tests", () => {
       findAll: mock(),
       exists: mock(),
       update: mock(),
+      setFields: mock(),
       delete: mock(),
     };
 
@@ -81,6 +82,32 @@ describe("VendorService Unit Tests", () => {
       expect(vendorService.getVendor(companyId, "missing")).rejects.toThrow(
         new AppError(404, "Vendor not found", "VENDOR_NOT_FOUND")
       );
+    });
+  });
+
+  describe("updateVendor", () => {
+    it("sets filled fields and unsets the ones emptied in the form", async () => {
+      (mockVendorRepo.exists as any).mockResolvedValue(true);
+      (mockVendorRepo.setFields as any).mockResolvedValue({ _id: vendorId, name: "Somfy Motor" });
+
+      await vendorService.updateVendor(companyId, vendorId, {
+        name: "Somfy Motor",
+        address: "Siteler",
+        description: undefined,
+        phone: undefined,
+      });
+
+      expect(mockVendorRepo.setFields).toHaveBeenCalledWith(
+        vendorId,
+        { name: "Somfy Motor", address: "Siteler" },
+        ["description", "phone"],
+        companyId
+      );
+    });
+
+    it("throws AppError(404) if the vendor does not exist", async () => {
+      (mockVendorRepo.exists as any).mockResolvedValue(false);
+      expect(vendorService.updateVendor(companyId, vendorId, { name: "X" })).rejects.toThrow(AppError);
     });
   });
 

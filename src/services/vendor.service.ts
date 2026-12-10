@@ -92,7 +92,15 @@ export class VendorService {
       throw new AppError(404, "Vendor not found", "VENDOR_NOT_FOUND");
     }
 
-    const updated = await this.repository.update(id, updates, companyId);
+    // Formda boşaltılan alan (undefined) kayıttan da silinir.
+    const set: Partial<Vendor> = {};
+    const unset: string[] = [];
+    for (const [field, value] of Object.entries(updates)) {
+      if (value === undefined) unset.push(field);
+      else (set as Record<string, unknown>)[field] = value;
+    }
+
+    const updated = await this.repository.setFields(id, set, unset, companyId);
 
     if (!updated) {
       throw new AppError(500, "Failed to update vendor", "UPDATE_FAILED");
