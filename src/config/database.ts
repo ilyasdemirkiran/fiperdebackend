@@ -288,6 +288,10 @@ async function createIndexesForCompany(database: Db) {
   await apiRequestLogsCollection.createIndex({ date: 1, "createdAt._seconds": -1 });
   await apiRequestLogsCollection.createIndex({ expireAt: 1 }, { expireAfterSeconds: 0 });
 
+  // Sayfa ziyaretleri: firmalar tablosundaki günlük ziyaret özeti ve günlük aktivite gün bazlı sorgular
+  const pageVisitsCollection = database.collection("page_visits");
+  await pageVisitsCollection.createIndex({ date: 1, "createdAt._seconds": -1 });
+
   console.log(`✅ Indexes created for ${database.databaseName}`);
 }
 

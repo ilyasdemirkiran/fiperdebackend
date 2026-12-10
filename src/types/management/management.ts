@@ -78,5 +78,12 @@ export interface CompanyActivityCounts {
   customerNotes: number;
   quotes: number;
   schedules: number;
+  /** Değişiklik toplamı (ziyaretler hariç) */
   total: number;
+  /** O gün uygulamaya giren farklı kullanıcı sayısı (sudo hariç) */
+  visitors: number;
+  /** O günkü sayfa ziyareti sayısı (sudo hariç) */
+  pageVisits: number;
+  /** Son ziyaretin zamanı (Unix saniye), ziyaret yoksa null */
+  lastVisitAt: number | null;
 }

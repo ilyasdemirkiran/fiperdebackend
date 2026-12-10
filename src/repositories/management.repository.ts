@@ -162,7 +162,7 @@ export class ManagementRepository {
     const endSeconds = Math.floor(new Date(`${date}T23:59:59.999+03:00`).getTime() / 1000);
     const createdToday = {"createdAt._seconds": {$gte: startSeconds, $lte: endSeconds}};
 
-    const [customers, customerImages, sales, customerNotes, quotes, scheduleAgg] = await Promise.all([
+    const [customers, customerImages, sales, customerNotes, quotes, scheduleAgg, visitAgg] = await Promise.all([
       getCustomersCollection(companyId).countDocuments(createdToday),
       getCustomerImagesCollection(companyId).countDocuments({"uploadedAt._seconds": {$gte: startSeconds, $lte: endSeconds}}),
       getSalesCollection(companyId).countDocuments(createdToday),
@@ -174,8 +174,17 @@ export class ManagementRepository {
           {$group: {_id: null, tasks: {$sum: {$size: {$ifNull: ["$tasks", []]}}}}},
         ])
         .toArray(),
+      // Ziyaret özeti: sudo'nun firmaya geçip bakması firmayı "aktif" göstermesin
+      getPageVisitsCollection(companyId)
+        .aggregate<{ visits: number; users: string[]; last: number | null }>([
+          // Her kayıtta `date` var (gün bazlı indeksli): createdAt'e düşmek tüm koleksiyonu tarardı
+          {$match: {date, userRole: {$ne: "sudo"}}},
+          {$group: {_id: null, visits: {$sum: 1}, users: {$addToSet: "$userId"}, last: {$max: "$createdAt._seconds"}}},
+        ])
+        .toArray(),
     ]);
     const schedules = scheduleAgg[0]?.tasks ?? 0;
+    const visit = visitAgg[0];
 
     return {
       companyId,
@@ -186,6 +195,9 @@ export class ManagementRepository {
       quotes,
       schedules,
       total: customers + customerImages + sales + customerNotes + quotes + schedules,
+      visitors: visit?.users.length ?? 0,
+      pageVisits: visit?.visits ?? 0,
+      lastVisitAt: visit?.last ?? null,
     };
   }
 
