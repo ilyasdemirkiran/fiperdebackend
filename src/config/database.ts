@@ -4,7 +4,8 @@ import { AppError } from "@/middleware/error-handler";
 
 /** Tenant veritabanı adı olarak güvenli firma kimliği: boş, "undefined"/"null" ya da özel karakterli değil */
 export function isValidCompanyId(companyId: unknown): companyId is string {
-  return typeof companyId === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(companyId) && companyId !== "undefined" && companyId !== "null";
+  // Firma kimlikleri Mongo ObjectId (24 hex); "null", "undefined", "sudo" gibi değerler ortak bir "fi_x" veritabanı açmasın
+  return typeof companyId === "string" && /^[0-9a-f]{24}$/i.test(companyId);
 }
 
 let client: MongoClient | null = null;
