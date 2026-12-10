@@ -48,6 +48,21 @@ export class QuoteRepository {
     }
   }
 
+  /**
+   * Silinen müşterinin tekliflerinden müşteri bağlantısını kaldırır; teklif ve `customerName` kalır
+   * (teklif, müşterisi olmayan teklif olarak listede görünmeye devam eder).
+   */
+  async unlinkCustomer(companyId: string, customerId: string, session?: ClientSession): Promise<number> {
+    const ids: unknown[] = [customerId];
+    if (ObjectId.isValid(customerId)) ids.push(new ObjectId(customerId));
+    const result = await this.getCollection(companyId).updateMany(
+      {customerId: {$in: ids}} as any,
+      {$unset: {customerId: ""}},
+      {session}
+    );
+    return result.modifiedCount;
+  }
+
   /** Müşteri + durum başına teklif sayısı (müşteri listesi filtreleri için; teklif gövdesi taşınmaz) */
   async countByCustomerAndStatus(
     companyId: string,

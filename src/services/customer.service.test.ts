@@ -183,16 +183,19 @@ describe("CustomerService Unit Tests", () => {
       const { CustomerImageRepository } = await import("@/repositories/customer-image.repository");
       const { SaleRepository } = await import("@/repositories/sale.repository");
       const { CustomerNoteRepository } = await import("@/repositories/customer-note.repository");
+      const { QuoteRepository } = await import("@/repositories/quote.repository");
 
       spyOn(CustomerImageRepository.prototype, "deleteAllByCustomerId").mockResolvedValue(2);
       spyOn(SaleRepository.prototype, "deleteByCustomerId").mockResolvedValue(1);
       spyOn(CustomerNoteRepository.prototype, "deleteAllByCustomerId").mockResolvedValue(3);
+      const unlinkSpy = spyOn(QuoteRepository.prototype, "unlinkCustomer").mockResolvedValue(4);
 
       (mockCustomerRepo.delete as any).mockResolvedValue(true);
 
       await customerService.deleteCustomer(companyId, customerId, "admin");
 
       expect(mockCustomerRepo.delete).toHaveBeenCalledWith(companyId, customerId, mockSession);
+      expect(unlinkSpy).toHaveBeenCalledWith(companyId, customerId, mockSession);
       expect(mockSession.endSession).toHaveBeenCalled();
     });
 

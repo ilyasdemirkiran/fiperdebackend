@@ -85,7 +85,10 @@ export class SaleRepository {
   async deleteByCustomerId(companyId: string, customerId: string, session: ClientSession): Promise<number> {
     try {
       const collection = this.getCollection(companyId);
-      const result = await collection.deleteMany({customerId: new ObjectId(customerId)} as any, {session});
+      // Satışlarda customerId metin olarak saklanıyor; eski kayıtlar için ObjectId biçimini de eşle
+      const ids: unknown[] = [customerId];
+      if (ObjectId.isValid(customerId)) ids.push(new ObjectId(customerId));
+      const result = await collection.deleteMany({customerId: {$in: ids}} as any, {session});
 
       const count = result.deletedCount;
       if (count > 0) {

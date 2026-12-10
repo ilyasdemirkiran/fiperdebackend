@@ -2,6 +2,7 @@ import {CustomerRepository} from "@/repositories/customer.repository";
 import {CustomerImageRepository} from "@/repositories/customer-image.repository";
 import {SaleRepository} from "@/repositories/sale.repository";
 import {CustomerNoteRepository} from "@/repositories/customer-note.repository";
+import {QuoteRepository} from "@/repositories/quote.repository";
 import {getClient} from "@/config/database";
 import {type CreateCustomerInput, createCustomerSchema, type CustomerDb, type UpdateCustomerInput, updateCustomerSchema,} from "@/types/customer/customer";
 import {AppError} from "@/middleware/error-handler";
@@ -146,7 +147,10 @@ export class CustomerService {
           const noteRepo = new CustomerNoteRepository();
           const deletedNotesCount = await noteRepo.deleteAllByCustomerId(companyId, id, session);
 
-          logger.info(`Deleted ${deletedImagesCount} images, ${deletedSalesCount} sales, and ${deletedNotesCount} notes for customer ${id}`, {companyId});
+          // Teklifler silinmez, müşteri bağlantısı kaldırılır (müşteri adı teklifte kalır)
+          const unlinkedQuotesCount = await new QuoteRepository().unlinkCustomer(companyId, id, session);
+
+          logger.info(`Deleted ${deletedImagesCount} images, ${deletedSalesCount} sales, ${deletedNotesCount} notes and unlinked ${unlinkedQuotesCount} quotes for customer ${id}`, {companyId});
         });
 
         logger.info("Customer and associated images permanently deleted (hard delete)", {id, companyId, userRole});
