@@ -48,6 +48,22 @@ export class QuoteRepository {
     }
   }
 
+  /** Müşteri + durum başına teklif sayısı (müşteri listesi filtreleri için; teklif gövdesi taşınmaz) */
+  async countByCustomerAndStatus(
+    companyId: string,
+    filter: { creatorId?: string } = {}
+  ): Promise<{ customerId: string; status: string; count: number }[]> {
+    const match: any = {customerId: {$nin: [null, ""]}};
+    if (filter.creatorId) match.creatorId = filter.creatorId;
+    const rows = await this.getCollection(companyId)
+      .aggregate<{ _id: { customerId: string; status: string }; count: number }>([
+        {$match: match},
+        {$group: {_id: {customerId: "$customerId", status: "$status"}, count: {$sum: 1}}},
+      ])
+      .toArray();
+    return rows.map((r) => ({customerId: String(r._id.customerId), status: r._id.status, count: r.count}));
+  }
+
   async update(
     companyId: string,
     id: string,

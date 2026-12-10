@@ -40,6 +40,23 @@ describe("Quote Routes - Item Description & VAT Endpoints", () => {
     activeSpies = [];
   });
 
+  describe("Stats Route", () => {
+    it("GET /api/quotes/stats - returns per-customer status counts, not routed to /:id", async () => {
+      const stats = [{ customerId: "cust-1", status: "draft", count: 2 }];
+      const spy = spyOn(QuoteService.prototype, "quoteStatsByCustomer").mockResolvedValue(stats);
+      activeSpies.push(spy);
+
+      const res = await app.request("/api/quotes/stats", {
+        headers: { Authorization: `Bearer ${authToken}` },
+      });
+
+      expect(res.status).toBe(200);
+      const json = (await res.json()) as any;
+      expect(json.data).toEqual(stats);
+      expect(spy).toHaveBeenCalledWith("comp-1", "user-1", "admin");
+    });
+  });
+
   describe("Description Routes", () => {
     it("PATCH /api/quotes/:id/rooms/:roomId/items/:itemId/description - should update description", async () => {
       const mockQuote = {

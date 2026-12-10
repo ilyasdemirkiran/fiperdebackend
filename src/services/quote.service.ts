@@ -632,6 +632,12 @@ export class QuoteService {
     return quotes.map((q) => this.withSummary(q));
   }
 
+  /** listQuotes ile aynı görünürlük kuralı: admin/sudo tümünü, kullanıcı yalnızca kendi tekliflerini sayar */
+  async quoteStatsByCustomer(companyId: string, userId: string, role: string) {
+    const isAdmin = role === "admin" || role === "sudo";
+    return this.repository.countByCustomerAndStatus(companyId, isAdmin ? {} : { creatorId: userId });
+  }
+
   private async recalculateQuoteTotal(companyId: string, id: string): Promise<Quote> {
     const quote = await this.repository.findById(companyId, id);
     if (!quote) {

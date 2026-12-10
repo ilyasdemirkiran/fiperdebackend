@@ -72,6 +72,13 @@ quoteRoutes.get("/", async (c) => {
   return c.json(successResponse<Quote[]>(quotes));
 });
 
+// GET /api/quotes/stats - Müşteri + durum başına teklif sayıları (müşteri listesi)
+quoteRoutes.get("/stats", async (c) => {
+  const user = c.get("user");
+  const stats = await getService().quoteStatsByCustomer(user.companyId!, user._id!, user.role);
+  return c.json(successResponse(stats));
+});
+
 // GET /api/quotes/currency/rates
 quoteRoutes.get("/currency/rates", async (c) => {
   return c.json(successResponse<TCMBXmlResponse>(await getCurrencyService().getCurrencyRates()));
