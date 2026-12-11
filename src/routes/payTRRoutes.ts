@@ -12,6 +12,7 @@ import {AppError} from "@/middleware/error-handler";
 import {subscriptionPlanSchema} from "@/types/subscription/subscription";
 import {env} from "@/config/env";
 import {logger} from "@/utils/logger";
+import {clientIp} from "@/middleware/security";
 
 // This is a helper class to generate merchant OID. Sipariş numarası üretiyoruz bununla tek amacımız o.
 class MerchantOIDGenerator {
@@ -41,6 +42,16 @@ const getTokenSchema = z.object({
   plan: subscriptionPlanSchema,
 })
 
+/** Plan tutarları kuruş cinsinden (KDV dahil): aylık 1.800 ₺, yıllık 18.000 ₺ */
+export const PLAN_AMOUNTS_KURUS = {monthly: 180000, yearly: 1800000} as const;
+const PLAN_BASKET_NAMES = {monthly: "Fi-Perde Aylık Abonelik", yearly: "Fi-Perde Yıllık Abonelik"} as const;
+
+/** PayTR `user_basket`: [ad, birim fiyat (TL, "1800.00"), adet] satırları, base64 JSON */
+export function buildUserBasket(plan: keyof typeof PLAN_AMOUNTS_KURUS): string {
+  const unitPrice = (PLAN_AMOUNTS_KURUS[plan] / 100).toFixed(2);
+  return Buffer.from(JSON.stringify([[PLAN_BASKET_NAMES[plan], unitPrice, 1]])).toString("base64");
+}
+
 payTRRoutes.post("/token", async (c) => {
   const user = c.get("user");
   const body = await c.req.json();
@@ -56,18 +67,18 @@ payTRRoutes.post("/token", async (c) => {
   }
 
   const email = `company-${user.companyId!}@fiperde.com`;
-  const user_ip = c.req.header("CF-Connecting-IP") || "127.0.0.1";
+  const ip = c.req.header("CF-Connecting-IP") || clientIp(c);
+  const user_ip = ip && ip !== "unknown" ? ip : "127.0.0.1";
 
   const {
     plan,
   } = getTokenSchema.parse(body);
-  const payment_amount = plan === "yearly" ? "1800000" : "180000";
+  const payment_amount = String(PLAN_AMOUNTS_KURUS[plan]);
 
   const merchant_oid = merchantOIDGenerator.generate(user);
 
-  const user_basket = Buffer.from(
-    JSON.stringify([["Product", "100.50", 1]])
-  ).toString("base64");
+  // Sepet ödeme tutarıyla aynı olmalı (eskiden sabit ["Product","100.50",1] gidiyordu)
+  const user_basket = buildUserBasket(plan);
 
   const no_installment = "0";
   const max_installment = "0";
@@ -99,20 +110,27 @@ payTRRoutes.post("/token", async (c) => {
   params.append("test_mode", test_mode);
   params.append("currency", currency);
 
-  const res = await axios.post<PayTRGetTokenRequest, AxiosResponse<PayTRGetTokenResponse>>(
-    "https://www.paytr.com/odeme/api/get-token",
-    params,
-    {
-      headers: {
-        "Content-Type": "application/x-www-form-urlencoded",
-      },
+  let data: PayTRGetTokenResponse;
+  try {
+    const res = await axios.post<PayTRGetTokenRequest, AxiosResponse<PayTRGetTokenResponse>>(
+      "https://www.paytr.com/odeme/api/get-token",
+      params,
+      {
+        headers: {
+          "Content-Type": "application/x-www-form-urlencoded",
+        },
+        timeout: 15_000,
+      });
+    data = res.data;
+  } catch (error) {
+    logger.error("PayTR token request failed", {companyId: user.companyId, error: (error as Error).message});
+    throw new AppError(502, "Payment provider is unreachable", "PAYTR_UNAVAILABLE");
+  }
 
-    });
-
-  const data = res.data;
-
+  // Hatalar da standart hata zarfında: { success: false, error: { message, code, reason } }
   if (data.status !== "success") {
-    return c.json({error: data.reason}, 400);
+    logger.error("PayTR token rejected", {companyId: user.companyId, reason: data.reason});
+    throw new AppError(502, data.reason || "Payment token could not be created", "PAYTR_TOKEN_FAILED");
   }
 
   return c.json({

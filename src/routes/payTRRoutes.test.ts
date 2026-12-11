@@ -1,7 +1,12 @@
 import {afterEach, beforeEach, describe, expect, it, spyOn} from "bun:test";
 import crypto from "crypto";
 import {Hono} from "hono";
-import {payTRPublicRoutes} from "./payTRRoutes";
+import axios from "axios";
+import {buildUserBasket, payTRPublicRoutes, payTRRoutes, PLAN_AMOUNTS_KURUS} from "./payTRRoutes";
+import {UserRepository} from "@/repositories/user.repository";
+import {UserCredentialsRepository} from "@/repositories/user-credentials.repository";
+import {signAuthToken} from "@/utils/jwt";
+import type {Env} from "@/types/hono";
 import {SubscriptionService} from "@/services/subscription.service";
 import {AppError, errorHandler} from "@/middleware/error-handler";
 
@@ -87,5 +92,83 @@ describe("POST /api/payTRPublic/callback", () => {
     renew.mockRejectedValue(new Error("db down"));
     const res = await post(callbackBody());
     expect(res.status).toBe(500);
+  });
+});
+
+describe("PayTR user_basket", () => {
+  const decode = (basket: string) => JSON.parse(Buffer.from(basket, "base64").toString("utf8"));
+
+  it("matches the payment amount of each plan", () => {
+    for (const plan of ["monthly", "yearly"] as const) {
+      const [[name, unitPrice, qty]] = decode(buildUserBasket(plan));
+      expect(name).toContain("Fi-Perde");
+      expect(qty).toBe(1);
+      expect(Math.round(Number(unitPrice) * 100)).toBe(PLAN_AMOUNTS_KURUS[plan]);
+    }
+    expect(decode(buildUserBasket("yearly"))[0][1]).toBe("18000.00");
+  });
+});
+
+describe("POST /api/payTR/token", () => {
+  let app: Hono<Env>;
+  let spies: Array<{mockRestore: () => void}> = [];
+  let authToken: string;
+
+  beforeEach(async () => {
+    authToken = await signAuthToken("user-1", 0);
+    spies.push(spyOn(UserCredentialsRepository.prototype, "findById").mockResolvedValue({_id: "user-1", tokenVersion: 0} as any));
+    spies.push(
+      spyOn(UserRepository.prototype, "findById").mockResolvedValue({
+        _id: "user-1", name: "Ahmet", surname: "Yılmaz", companyId: "6a76d8d32b19d9a2fcfbad70", role: "admin", phoneNumber: "+905551234567",
+      } as any),
+    );
+    spies.push(spyOn(SubscriptionService.prototype, "getSubscription").mockResolvedValue(null as any));
+    app = new Hono<Env>();
+    app.onError(errorHandler);
+    app.route("/api/payTR", payTRRoutes);
+  });
+
+  afterEach(() => {
+    spies.forEach((s) => s.mockRestore());
+    spies = [];
+  });
+
+  const requestToken = () =>
+    app.request("/api/payTR/token", {
+      method: "POST",
+      headers: {Authorization: `Bearer ${authToken}`, "Content-Type": "application/json"},
+      body: JSON.stringify({plan: "yearly"}),
+    });
+
+  it("sends the plan amount and a matching basket", async () => {
+    const post = spyOn(axios, "post").mockResolvedValue({data: {status: "success", token: "tok"}} as any);
+    spies.push(post);
+
+    const res = await requestToken();
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as any).token).toBe("tok");
+
+    const params = post.mock.calls[0]![1] as URLSearchParams;
+    expect(params.get("payment_amount")).toBe("1800000");
+    expect(params.get("user_basket")).toBe(buildUserBasket("yearly"));
+  });
+
+  it("returns a PayTR rejection in the standard error envelope", async () => {
+    spies.push(spyOn(axios, "post").mockResolvedValue({data: {status: "failed", reason: "bad hash"}} as any));
+
+    const res = await requestToken();
+    expect(res.status).toBe(502);
+    const json = (await res.json()) as any;
+    expect(json.success).toBe(false);
+    expect(json.error.reason).toBe("PAYTR_TOKEN_FAILED");
+    expect(json.error.message).toBe("bad hash");
+  });
+
+  it("reports an unreachable PayTR as PAYTR_UNAVAILABLE", async () => {
+    spies.push(spyOn(axios, "post").mockRejectedValue(new Error("ECONNRESET")));
+
+    const res = await requestToken();
+    expect(res.status).toBe(502);
+    expect(((await res.json()) as any).error.reason).toBe("PAYTR_UNAVAILABLE");
   });
 });
