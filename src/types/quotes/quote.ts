@@ -7,6 +7,10 @@ import { Timestamp } from "firebase-admin/firestore";
 export const quoteStatusSchema = z.enum(["draft", "sent_for_approval", "approved", "denied"]);
 export type QuoteStatus = z.infer<typeof quoteStatusSchema>;
 
+/** Bir kalemde girilebilecek en büyük miktar (metre/adet); yanlış yazılan 1e12 gibi değerler toplamları bozmasın */
+export const MAX_ITEM_QUANTITY = 100_000;
+const maxQuantityMessage = "Miktar en fazla 100.000 olabilir";
+
 export const quoteItemDiscountTypeSchema = z.enum(["percentage", "amount"]);
 export type QuoteItemDiscountType = z.infer<typeof quoteItemDiscountTypeSchema>;
 
@@ -106,7 +110,7 @@ export const addRoomSchema = z.object({
 export const addItemsToRoomSchema = z.object({
   items: z.array(z.object({
     productId: z.string(),
-    quantity: z.number().min(0).default(0),
+    quantity: z.number().min(0).max(MAX_ITEM_QUANTITY, maxQuantityMessage).default(0),
     customPrice: z.number().optional(), // If provided, overrides catalog price
     discountType: quoteItemDiscountTypeSchema.optional(),
     discountValue: z.number().min(0).optional(),
@@ -116,7 +120,7 @@ export const addItemsToRoomSchema = z.object({
 });
 
 export const updateQuoteItemSchema = z.object({
-  quantity: z.number().positive().optional(),
+  quantity: z.number().positive().max(MAX_ITEM_QUANTITY, maxQuantityMessage).optional(),
   customPrice: z.number().optional(),
   discountType: quoteItemDiscountTypeSchema.nullable().optional(),
   discountValue: z.number().min(0).nullable().optional(),
@@ -130,7 +134,7 @@ export const updateRoomNameSchema = z.object({
 
 export const addCustomItemSchema = z.object({
   name: z.string().min(1),
-  quantity: z.number().min(0).default(0),
+  quantity: z.number().min(0).max(MAX_ITEM_QUANTITY, maxQuantityMessage).default(0),
   unitPrice: z.number(),
   currency: currencySchema,
   discountType: quoteItemDiscountTypeSchema.optional(),

@@ -1,5 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { quoteItemSchema, updateQuoteItemSchema } from "./quote";
+import {
+  addCustomItemSchema,
+  addItemsToRoomSchema,
+  MAX_ITEM_QUANTITY,
+  quoteItemSchema,
+  updateQuoteItemSchema,
+} from "./quote";
 
 describe("Quote Item Discount Schema Tests", () => {
   test("quoteItemSchema should parse discount fields properly", () => {
@@ -149,5 +155,20 @@ describe("Quote Item VAT / KDV Schema Tests", () => {
         vatRate: 101,
       })
     ).toThrow();
+  });
+});
+
+describe("Quote Item Quantity Limit", () => {
+  test("accepts the maximum quantity", () => {
+    expect(updateQuoteItemSchema.safeParse({ quantity: MAX_ITEM_QUANTITY }).success).toBe(true);
+    expect(addItemsToRoomSchema.safeParse({ items: [{ productId: "p1", quantity: MAX_ITEM_QUANTITY }] }).success).toBe(true);
+  });
+
+  test("rejects quantities above the maximum on every input schema", () => {
+    expect(updateQuoteItemSchema.safeParse({ quantity: 1e12 }).success).toBe(false);
+    expect(addItemsToRoomSchema.safeParse({ items: [{ productId: "p1", quantity: MAX_ITEM_QUANTITY + 1 }] }).success).toBe(false);
+    expect(
+      addCustomItemSchema.safeParse({ name: "Tül", quantity: 1e12, unitPrice: 10, currency: "TRY" }).success,
+    ).toBe(false);
   });
 });
