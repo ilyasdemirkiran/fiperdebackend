@@ -83,6 +83,33 @@ describe("QuoteService Unit Tests", () => {
     });
   });
 
+  describe("deleteQuote", () => {
+    const validId = new ObjectId().toHexString();
+
+    it("lets a company admin delete a quote", async () => {
+      (mockQuoteRepo.delete as any).mockResolvedValue(true);
+      await quoteService.deleteQuote(companyId, validId, "admin");
+      expect(mockQuoteRepo.delete).toHaveBeenCalledWith(companyId, validId);
+    });
+
+    it("forbids a regular user from deleting quotes", async () => {
+      await expect(quoteService.deleteQuote(companyId, validId, "user")).rejects.toThrow(
+        new AppError(403, "Only company admins can delete quotes", "QUOTE_DELETE_FORBIDDEN")
+      );
+      expect(mockQuoteRepo.delete).not.toHaveBeenCalled();
+    });
+
+    it("returns 404 when the quote does not exist or the id is invalid", async () => {
+      (mockQuoteRepo.delete as any).mockResolvedValue(false);
+      await expect(quoteService.deleteQuote(companyId, validId, "admin")).rejects.toThrow(
+        new AppError(404, "Quote not found", "QUOTE_NOT_FOUND")
+      );
+      await expect(quoteService.deleteQuote(companyId, "not-an-id", "admin")).rejects.toThrow(
+        new AppError(404, "Quote not found", "QUOTE_NOT_FOUND")
+      );
+    });
+  });
+
   describe("getQuote & Status Restrictions (ensureEditable)", () => {
     it("should throw AppError(404) if quote is not found", async () => {
       (mockQuoteRepo.findById as any).mockResolvedValue(null);

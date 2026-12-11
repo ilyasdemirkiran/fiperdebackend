@@ -357,6 +357,14 @@ quoteRoutes.post("/:id/approve", async (c) => {
   return c.json(successResponse<Quote>(quote));
 });
 
+// DELETE /api/quotes/:id - Delete quote (company admin only)
+quoteRoutes.delete("/:id", async (c) => {
+  const user = c.get("user");
+  const id = c.req.param("id");
+  await getService().deleteQuote(user.companyId!, id, user.role);
+  return c.json(successResponse({message: "Quote deleted successfully"}));
+});
+
 // POST /api/quotes/:id/deny - Deny
 quoteRoutes.post("/:id/deny", async (c) => {
   const user = c.get("user");

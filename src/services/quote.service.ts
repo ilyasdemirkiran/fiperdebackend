@@ -13,6 +13,7 @@ import {
   type QuoteItemLabel
 } from "@/types/quotes/quote";
 import { AppError } from "@/middleware/error-handler";
+import type { UserRole } from "@/types/user/fi_user";
 import { ObjectId } from "mongodb";
 import type { Currency } from "@/types/currency";
 import { QuoteItemLabelRepository } from "@/repositories/quote-item-label.repository";
@@ -614,6 +615,20 @@ export class QuoteService {
 
     const updated = await this.repository.update(companyId, id, { status: "approved" });
     return updated!;
+  }
+
+  /** Teklifi kalıcı siler; yalnızca firma yöneticisi (admin/sudo). Satışlar teklife bağlı değildir. */
+  async deleteQuote(companyId: string, id: string, userRole: UserRole): Promise<void> {
+    if (userRole === "user") {
+      throw new AppError(403, "Only company admins can delete quotes", "QUOTE_DELETE_FORBIDDEN");
+    }
+    if (!ObjectId.isValid(id)) {
+      throw new AppError(404, "Quote not found", "QUOTE_NOT_FOUND");
+    }
+    const deleted = await this.repository.delete(companyId, id);
+    if (!deleted) {
+      throw new AppError(404, "Quote not found", "QUOTE_NOT_FOUND");
+    }
   }
 
   async denyQuote(companyId: string, id: string): Promise<Quote> {
