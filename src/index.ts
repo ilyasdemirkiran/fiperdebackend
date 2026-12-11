@@ -23,6 +23,7 @@ import { companyRoutes } from "@/routes/company.routes";
 import { vendorPriceRateRoutes } from "@/routes/vendor-price-rate.routes";
 import { publicRoutes } from "@/routes/public.routes";
 import { quoteRoutes } from "@/routes/quote.routes";
+import { currencyService } from "@/services/currency.service";
 import { payTRPublicRoutes, payTRRoutes } from "@/routes/payTRRoutes";
 import { subscriptionRoutes } from "@/routes/subscription.routes";
 import { updateRoutes } from "@/routes/update.routes";
@@ -139,6 +140,7 @@ async function initialize() {
     // Connect to MongoDB
     await connectDatabase();
     await new UserRepository().ensureIndexes();
+    currencyService.warmUp();
 
     logger.info(`✅ Server ready on port ${env.PORT}`);
   } catch (error) {

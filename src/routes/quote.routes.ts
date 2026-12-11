@@ -20,27 +20,18 @@ import {
   updateQuoteItemSchema,
   updateRoomNameSchema
 } from "@/types/quotes/quote";
-import { CurrencyService } from "@/services/currency.service";
+import { currencyService } from "@/services/currency.service";
 import z from "zod";
 
 export const quoteRoutes = new Hono<Env>();
 
 let service: QuoteService | null = null;
-let currencyService: CurrencyService | null = null;
 
 function getService(): QuoteService {
   if (!service) {
     service = new QuoteService();
   }
   return service;
-}
-
-function getCurrencyService() {
-  if (!currencyService) {
-    currencyService = new CurrencyService();
-  }
-
-  return currencyService;
 }
 
 // Apply auth middleware
@@ -81,7 +72,7 @@ quoteRoutes.get("/stats", async (c) => {
 
 // GET /api/quotes/currency/rates
 quoteRoutes.get("/currency/rates", async (c) => {
-  return c.json(successResponse<TCMBXmlResponse>(await getCurrencyService().getCurrencyRates()));
+  return c.json(successResponse<TCMBXmlResponse>(await currencyService.getCurrencyRates()));
 });
 
 // ─── Labels (static path, must come before /:id) ────────────────────────────
