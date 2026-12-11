@@ -8,6 +8,13 @@ export class VendorPriceRateRepository {
     return getVendorPriceRateCollection(companyId);
   }
 
+  /** Firmanın tüm fiyat oranları (yalnızca vendorId + rate) */
+  async findAll(companyId: string): Promise<Pick<VendorPriceRate, "vendorId" | "rate">[]> {
+    return await this.getCollection(companyId)
+      .find<Pick<VendorPriceRate, "vendorId" | "rate">>({}, {projection: {_id: 0, vendorId: 1, rate: 1}})
+      .toArray();
+  }
+
   /**
    * Find price rates for multiple vendors
    */

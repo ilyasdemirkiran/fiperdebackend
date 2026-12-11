@@ -1,4 +1,6 @@
 import { Hono } from "hono";
+import { createMiddleware } from "hono/factory";
+import { etag, RETAINED_304_HEADERS } from "hono/etag";
 import { type Env } from "@/types/hono";
 import { ProductService } from "@/services/product.service";
 import { successResponse } from "@/utils/response";
@@ -40,7 +42,21 @@ const createProductSchema = z.object({
 
 const updateProductSchema = createProductSchema.partial();
 
-productRoutes.get("/list/all", async (c) => {
+/**
+ * Büyük ürün listeleri için koşullu GET: içerik değişmediyse gövdesiz 304 döner, tarayıcı/WebView önbelleğindeki
+ * kopyayı kullanır (axios'a 200 olarak görünür). `no-cache` → kopya her seferinde sunucuya sorulmadan kullanılmaz;
+ * ETag gövdenin özeti olduğundan başka firma/kullanıcı aynı adresi isteyince yanlış veri dönmez.
+ * CORS başlığı 304'te de kalsın (nginx gzip ETag'i W/ yapar; Hono zayıf karşılaştırır).
+ */
+const listCache = [
+  etag({ retainedHeaders: [...RETAINED_304_HEADERS, "access-control-allow-origin"] }),
+  createMiddleware<Env>(async (c, next) => {
+    await next();
+    if (c.res.ok) c.header("Cache-Control", "private, no-cache");
+  }),
+] as const;
+
+productRoutes.get("/list/all", ...listCache, async (c) => {
   const user = c.get("user");
   if (isEmpty(user.companyId)) {
     return c.json(successResponse([]));
@@ -60,8 +76,8 @@ productRoutes.get("/", async (c) => {
   return c.json(successResponse(products));
 });
 
-// GET /api/products/vendor/:vendorId - List products by vendor (with vendor & priceWithRate)
-productRoutes.get("/vendor/:vendorId", async (c) => {
+// GET /api/products/vendor/:vendorId - Bir tedarikçinin ürünleri (liste alanları + priceWithRate)
+productRoutes.get("/vendor/:vendorId", ...listCache, async (c) => {
   const user = c.get("user");
   const vendorId = c.req.param("vendorId");
 

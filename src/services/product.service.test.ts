@@ -28,6 +28,8 @@ describe("ProductService Unit Tests", () => {
     mockProductRepo = {
       findEnrichedAll: mock(),
       findAll: mock(),
+      findAllForList: mock(),
+      findByVendorIdForList: mock(),
       findEnrichedById: mock(),
       findByVendorId: mock(),
       create: mock(),
@@ -43,6 +45,7 @@ describe("ProductService Unit Tests", () => {
 
     mockPriceRateRepo = {
       findByVendorIds: mock(),
+      findAll: mock(),
     };
 
     productService = new ProductService(
@@ -95,6 +98,61 @@ describe("ProductService Unit Tests", () => {
       expect(result.length).toBe(1);
       // 1000 * (1 + 25/100) = 1250
       expect((result[0] as any).priceWithRate).toBe(1250);
+    });
+  });
+
+  describe("list endpoints (compact rows)", () => {
+    const vendorObjectId = new ObjectId(vendorId);
+    const otherVendorId = new ObjectId();
+
+    it("listAllProductsForCompany reads rates once and writes only list fields", async () => {
+      const withRate = { _id: new ObjectId(), name: "Kadife", code: "KD-01", price: 1000, currency: "TRY", vendorId: vendorObjectId, description: "Yıkanabilir" };
+      const noRate = { _id: new ObjectId(), name: "Tül", code: "TL-01", price: 12.5, currency: "USD", vendorId: otherVendorId, description: null };
+      const noVendor = { _id: new ObjectId(), name: "Korniş", code: "KR-01", price: 300, currency: "TRY" };
+      (mockProductRepo.findAllForList as any).mockResolvedValue([withRate, noRate, noVendor]);
+      (mockPriceRateRepo.findAll as any).mockResolvedValue([{ vendorId: vendorObjectId, rate: 25 }]);
+
+      const result = await productService.listAllProductsForCompany(companyId);
+
+      expect(mockProductRepo.findAllForList).toHaveBeenCalledWith(companyId);
+      expect(mockPriceRateRepo.findAll).toHaveBeenCalledWith(companyId);
+      expect(mockVendorRepo.findAll).not.toHaveBeenCalled();
+      expect(result).toEqual([
+        { _id: withRate._id, name: "Kadife", code: "KD-01", price: 1000, currency: "TRY", vendorId: vendorObjectId, description: "Yıkanabilir", priceWithRate: 1250 },
+        // Oran yok → priceWithRate yazılmaz; null açıklama yazılmaz
+        { _id: noRate._id, name: "Tül", code: "TL-01", price: 12.5, currency: "USD", vendorId: otherVendorId },
+        { _id: noVendor._id, name: "Korniş", code: "KR-01", price: 300, currency: "TRY" },
+      ]);
+    });
+
+    it("keeps priceWithRate when rounding changes an unrated price (client sees the same number)", async () => {
+      const row = { _id: new ObjectId(), name: "Stor", code: "ST-01", price: 10.005, currency: "TRY", vendorId: otherVendorId };
+      (mockProductRepo.findAllForList as any).mockResolvedValue([row]);
+      (mockPriceRateRepo.findAll as any).mockResolvedValue([]);
+
+      const [item] = await productService.listAllProductsForCompany(companyId);
+
+      expect(item!.priceWithRate).toBe(parseFloat((10.005).toFixed(2)));
+    });
+
+    it("listProductsByVendor applies the vendor rate to compact rows", async () => {
+      const row = { _id: new ObjectId(), name: "Kadife", code: "KD-01", price: 200, currency: "EUR", vendorId: vendorObjectId, createdAt: Timestamp.now() };
+      (mockProductRepo.findByVendorIdForList as any).mockResolvedValue([row]);
+      (mockPriceRateRepo.findByVendorIds as any).mockResolvedValue([{ vendorId: vendorObjectId, rate: 10 }]);
+
+      const result = await productService.listProductsByVendor(companyId, vendorId);
+
+      expect(mockProductRepo.findByVendorIdForList).toHaveBeenCalledWith(vendorId, companyId);
+      expect(result).toEqual([
+        { _id: row._id, name: "Kadife", code: "KD-01", price: 200, currency: "EUR", vendorId: vendorObjectId, priceWithRate: 220 },
+      ]);
+    });
+
+    it("listProductsByVendor skips the rate lookup for an empty vendor", async () => {
+      (mockProductRepo.findByVendorIdForList as any).mockResolvedValue([]);
+
+      expect(await productService.listProductsByVendor(companyId, vendorId)).toEqual([]);
+      expect(mockPriceRateRepo.findByVendorIds).not.toHaveBeenCalled();
     });
   });
 

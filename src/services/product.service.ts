@@ -1,4 +1,4 @@
-import { ProductRepository } from "@/repositories/product.repository";
+import { ProductRepository, type ProductListRow } from "@/repositories/product.repository";
 import { VendorRepository } from "@/repositories/vendor.repository";
 import { VendorPriceRateRepository } from "@/repositories/vendor-price-rate.repository";
 import type { Product } from "@/types/vendor/product/product";
@@ -7,6 +7,24 @@ import { AppError } from "@/middleware/error-handler";
 import { logger } from "@/utils/logger";
 import { Timestamp } from "firebase-admin/firestore";
 import { ObjectId } from "mongodb";
+
+/**
+ * Liste uçlarının (`/products/list/all`, `/products/vendor/:id`) yanıt satırı. Boş açıklama ve fiyat oranı
+ * uygulanmayan ürünün `priceWithRate`'i yazılmaz: istemci `priceWithRate ?? price` okur, sonuç aynıdır.
+ */
+export type ProductListItem = Pick<Product, "_id" | "name" | "code" | "price" | "currency" | "vendorId" | "description"> & {
+  priceWithRate?: number;
+};
+
+const toListItem = (row: ProductListRow, rateMap: Map<string, number>): ProductListItem => {
+  const item: ProductListItem = { _id: row._id, name: row.name, code: row.code, price: row.price, currency: row.currency };
+  if (row.vendorId) item.vendorId = row.vendorId;
+  if (row.description) item.description = row.description;
+  const rate = row.vendorId ? (rateMap.get(String(row.vendorId)) ?? 0) : 0;
+  const priceWithRate = parseFloat((row.price * (1 + rate / 100)).toFixed(2));
+  if (priceWithRate !== row.price) item.priceWithRate = priceWithRate;
+  return item;
+};
 
 export class ProductService {
   private repository: ProductRepository;
@@ -75,22 +93,16 @@ export class ProductService {
   }
 
   /**
-   * List all plain products for a company without enriched fields
+   * Firmanın tüm ürünleri, liste alanlarıyla ve fiyat oranı uygulanmış (ürünler sayfası, teklife ürün ekleme).
+   * Ürünler ve oranlar paralel tek sorguda; tedarikçi belgeleri okunmaz (silinen tedarikçinin ürünleri de silinir).
    */
-  async listAllProductsForCompany(companyId: string): Promise<Product[]> {
-    const [products, vendors] = await Promise.all([
-      this.repository.findAll(companyId),
-      this.vendorRepository.findAll(companyId),
+  async listAllProductsForCompany(companyId: string): Promise<ProductListItem[]> {
+    const [rows, rates] = await Promise.all([
+      this.repository.findAllForList(companyId),
+      this.priceRateRepository.findAll(companyId),
     ]);
-
-    if (products.length === 0) {
-      return [];
-    }
-
-    const vendorIds = vendors.map((v) => v._id!.toString());
-    const rateMap = await this.buildRateMap(companyId, vendorIds);
-
-    return this.applyRates(products as any, rateMap);
+    const rateMap = new Map(rates.map((r) => [String(r.vendorId), r.rate]));
+    return rows.map((row) => toListItem(row, rateMap));
   }
 
   /**
@@ -148,17 +160,13 @@ export class ProductService {
   }
 
   /**
-   * List products by vendor for a company
+   * Bir tedarikçinin ürünleri, liste alanlarıyla ve fiyat oranı uygulanmış (tedarikçi detayı)
    */
-  async listProductsByVendor(companyId: string, vendorId: string): Promise<Product[]> {
-    const products = await this.repository.findByVendorId(vendorId, companyId);
-
-    if (products.length > 0) {
-      const rateMap = await this.buildRateMap(companyId, [vendorId]);
-      return this.applyRates(products, rateMap);
-    }
-
-    return products;
+  async listProductsByVendor(companyId: string, vendorId: string): Promise<ProductListItem[]> {
+    const rows = await this.repository.findByVendorIdForList(vendorId, companyId);
+    if (rows.length === 0) return [];
+    const rateMap = await this.buildRateMap(companyId, [vendorId]);
+    return rows.map((row) => toListItem(row, rateMap));
   }
 
   /**

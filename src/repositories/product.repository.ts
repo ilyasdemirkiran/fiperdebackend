@@ -5,6 +5,18 @@ import type { Vendor } from "@/types/vendor/vendor";
 import { logger } from "@/utils/logger";
 import { getCompanyProductsCollection, getProductsCollection } from "@/repositories/collections/core.collections";
 
+/**
+ * Liste uçlarının (ürünler sayfası, tedarikçi detayı, teklife ürün ekleme) okuduğu alanlar.
+ * createdAt/updatedAt, sourceProductId ve vendorName (tedarikçi listesinden gelir) okunmaz: binlerce üründe
+ * yanıtın ~%40'ı bunlardı.
+ */
+const LIST_PROJECTION = { name: 1, code: 1, price: 1, currency: 1, vendorId: 1, description: 1 } as const;
+
+export type ProductListRow = Pick<Product, "_id" | "name" | "code" | "price" | "currency" | "vendorId"> & {
+  /** Eski kayıtlarda null olabilir */
+  description?: string | null;
+};
+
 export class ProductRepository {
   private getCollection(companyId?: string): Collection<Product> {
     if (companyId) {
@@ -56,6 +68,22 @@ export class ProductRepository {
       logger.error("Failed to fetch all products", error);
       throw error;
     }
+  }
+
+  /** Firmanın tüm ürünleri, yalnızca liste alanlarıyla (ada göre, `name` indeksiyle) */
+  async findAllForList(companyId: string): Promise<ProductListRow[]> {
+    return await this.getCollection(companyId)
+      .find<ProductListRow>({}, { projection: LIST_PROJECTION })
+      .sort({ name: 1 })
+      .toArray();
+  }
+
+  /** Bir tedarikçinin ürünleri, yalnızca liste alanlarıyla */
+  async findByVendorIdForList(vendorId: string, companyId: string): Promise<ProductListRow[]> {
+    return await this.getCollection(companyId)
+      .find<ProductListRow>({ vendorId: new ObjectId(vendorId) }, { projection: LIST_PROJECTION })
+      .sort({ name: 1 })
+      .toArray();
   }
 
   async findByVendorIds(vendorIds: string[], companyId?: string): Promise<Product[]> {
