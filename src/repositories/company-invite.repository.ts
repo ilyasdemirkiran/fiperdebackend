@@ -77,6 +77,20 @@ export class CompanyInviteRepository {
     }
   }
 
+  /** Firma silinince bekleyen davetleri iptal eder: kabul edilirse kullanıcı olmayan firmaya bağlanıyordu */
+  async cancelPendingByCompanyId(companyId: string): Promise<number> {
+    try {
+      const result = await this.getCollection().updateMany(
+        {companyId, status: "pending"} as any,
+        {$set: {status: "cancelled", updatedAt: Timestamp.now()}},
+      );
+      return result.modifiedCount;
+    } catch (error) {
+      logger.error("Failed to cancel invites by company", error);
+      throw error;
+    }
+  }
+
   async findByCompanyId(companyId: string): Promise<CompanyInvite[]> {
     try {
       const docs = await this.getCollection().find({companyId}).toArray(); // companyId is string

@@ -13,6 +13,11 @@ import { logger } from "@/utils/logger";
 import { normalizePhoneNumber } from "@/types/phone_number";
 import { ObjectId } from "mongodb";
 
+/** Firma üyeliği değişince rol sıfırlanır; sudo yetkisi firmadan bağımsızdır, korunur */
+function keepSudo(user: Pick<FIUser, "role">, role: "admin" | "user"): FIUser["role"] {
+  return user.role === "sudo" ? "sudo" : role;
+}
+
 export class CompanyService {
   private companyRepo: CompanyRepository;
   private inviteRepo: CompanyInviteRepository;
@@ -49,7 +54,7 @@ export class CompanyService {
 
     const insertedCompany = await this.companyRepo.create(company);
     const companyIdStr = insertedCompany._id.toHexString();
-    await this.userRepo.update(userId, { companyId: companyIdStr, role: "admin" } as any);
+    await this.userRepo.update(userId, { companyId: companyIdStr, role: keepSudo(user, "admin") } as any);
 
     // If a demo company exists, copy its entire tenant database into the new company's database
     try {
@@ -123,28 +128,23 @@ export class CompanyService {
   async respondToInvite(userId: string, inviteId: string, accept: boolean): Promise<void> {
     const invite = await this.inviteRepo.findById(inviteId);
     if (!invite) {
-      throw new AppError(404, "Invite not found");
+      throw new AppError(404, "Invite not found", "INVITE_NOT_FOUND");
     }
     if (invite.status !== "pending") {
-      throw new AppError(400, "Invite no longer pending");
+      throw new AppError(400, "Invite no longer pending", "INVITE_NOT_PENDING");
     }
 
-    // If invitedUserId was set, verify
-    if (invite.invitedUserId && invite.invitedUserId !== userId) {
-      throw new AppError(403, "Invite does not belong to you");
+    const user = await this.userRepo.findById(userId);
+    if (!user) {
+      throw new AppError(404, "User not found");
     }
 
-    // If not set, verify phone matches user
-    if (!invite.invitedUserId) {
-      const user = await this.userRepo.findById(userId);
-      if (!user) {
-        throw new AppError(404, "User not found");
-      }
-
-      // Normalize comparison (remove spaces etc)
-      if (user.phoneNumber !== invite.invitedPhoneNumber) {
-        throw new AppError(403, "Invite phone number mismatch");
-      }
+    // Davet bir telefon numarasına gönderilir; sahibi o numarayla giren kişidir. `invitedUserId` davet
+    // anındaki hesaptır: hesap silinip aynı numarayla yeniden kayıt olunduysa eski id'de kalır, bu yüzden
+    // tek başına reddetme sebebi değildir (kişi daveti görüyor ama kabul edemiyordu).
+    const phoneMatches = user.phoneNumber === invite.invitedPhoneNumber;
+    if (!phoneMatches && invite.invitedUserId !== userId) {
+      throw new AppError(403, "Invite does not belong to you", "INVITE_NOT_FOR_YOU");
     }
 
     if (!accept) {
@@ -153,15 +153,21 @@ export class CompanyService {
       return;
     }
 
-    const user = await this.userRepo.findById(userId);
-    if (user?.companyId) {
-      throw new AppError(400, "You are already in a company");
+    if (user.companyId) {
+      throw new AppError(400, "You are already in a company", "ALREADY_IN_COMPANY");
+    }
+
+    // Firma silinmişse davet geçersiz: kabul edilirse kullanıcı olmayan bir firmaya bağlanırdı
+    const company = await this.companyRepo.findById(invite.companyId);
+    if (!company) {
+      await this.inviteRepo.updateStatus(inviteId, "cancelled");
+      throw new AppError(404, "Company no longer exists", "COMPANY_NOT_FOUND");
     }
 
     // Accept logic - invite.companyId is string (hex)
     await this.inviteRepo.updateStatus(inviteId, "accepted");
     await this.companyRepo.addUser(invite.companyId, userId);
-    await this.userRepo.update(userId, { companyId: invite.companyId, role: "user" });
+    await this.userRepo.update(userId, { companyId: invite.companyId, role: keepSudo(user, "user") });
 
     logger.info("Invite accepted", { inviteId, userId, companyId: invite.companyId });
   }
@@ -194,10 +200,13 @@ export class CompanyService {
     // Map by hex string for lookup
     const companyMap = new Map(companies.map((c) => [c._id.toHexString(), c.name]));
 
-    return invites.map((invite) => ({
-      ...invite,
-      companyName: companyMap.get(invite.companyId),
-    }));
+    // Silinmiş firmaların davetleri gösterilmez (kabul edilemezler)
+    return invites
+      .filter((invite) => companyMap.has(invite.companyId))
+      .map((invite) => ({
+        ...invite,
+        companyName: companyMap.get(invite.companyId),
+      }));
   }
 
   async getMyCompany(userId: string): Promise<Company | null> {
@@ -206,7 +215,11 @@ export class CompanyService {
       throw new AppError(404, "User not found");
     }
 
-    return await this.companyRepo.findById(user.companyId ?? '');
+    // Firmasız kullanıcı (ekipten çıkarılmış, kayıt sonrası) için null; boş id 400 INVALID_ID dönüyordu
+    if (!user.companyId) {
+      return null;
+    }
+    return await this.companyRepo.findById(user.companyId);
   }
 
   async getCompanyUsers(userId: string, companyId: string): Promise<FIUser[]> {
@@ -237,7 +250,9 @@ export class CompanyService {
     }
 
     const targetUser = await this.userRepo.findById(targetUserId);
-    if (!targetUser || targetUser.companyId !== companyId) {
+    // Sudo bir firmaya "geçiş" yapınca companyId'si o firma olur ama ekip üyesi değildir (ekip listesinde
+    // görünmez): firma yöneticisi sudo'nun rolünü değiştiremez, onu çıkaramaz.
+    if (!targetUser || targetUser.companyId !== companyId || targetUser.role === "sudo") {
       throw new AppError(404, "Target user not found in company");
     }
 
@@ -261,7 +276,9 @@ export class CompanyService {
     }
 
     const targetUser = await this.userRepo.findById(targetUserId);
-    if (!targetUser || targetUser.companyId !== companyId) {
+    // Sudo bir firmaya "geçiş" yapınca companyId'si o firma olur ama ekip üyesi değildir (ekip listesinde
+    // görünmez): firma yöneticisi sudo'nun rolünü değiştiremez, onu çıkaramaz.
+    if (!targetUser || targetUser.companyId !== companyId || targetUser.role === "sudo") {
       throw new AppError(404, "Target user not found in company");
     }
 
@@ -285,7 +302,9 @@ export class CompanyService {
     }
 
     const targetUser = await this.userRepo.findById(targetUserId);
-    if (!targetUser || targetUser.companyId !== companyId) {
+    // Sudo bir firmaya "geçiş" yapınca companyId'si o firma olur ama ekip üyesi değildir (ekip listesinde
+    // görünmez): firma yöneticisi sudo'nun rolünü değiştiremez, onu çıkaramaz.
+    if (!targetUser || targetUser.companyId !== companyId || targetUser.role === "sudo") {
       throw new AppError(404, "Target user not found in company");
     }
 
@@ -315,7 +334,7 @@ export class CompanyService {
     }
 
     await this.companyRepo.removeUser(companyId, userId);
-    await this.userRepo.update(userId, { companyId: undefined, role: "user" });
+    await this.userRepo.update(userId, { companyId: undefined, role: keepSudo(user, "user") });
 
     logger.info("User left company", { companyId, userId });
   }
@@ -389,6 +408,10 @@ export class CompanyService {
     for (const u of users) {
       await this.userRepo.update(u._id, { companyId: undefined, role: "user" });
     }
+    // Üye listesi sudo'yu içermez: firmayı silen sudo ise kendisi de firmadan çıkar, yetkisi kalır
+    if (user.role === "sudo") {
+      await this.userRepo.update(userId, { companyId: undefined });
+    }
 
     // 2. Drop the company database
     const { dropCompanyDatabase } = await import("@/config/database");
@@ -396,6 +419,9 @@ export class CompanyService {
 
     // 3. Delete the company document
     await this.companyRepo.delete(companyId);
+
+    // 4. Bekleyen davetler kabul edilirse kullanıcı silinmiş firmaya bağlanırdı
+    await this.inviteRepo.cancelPendingByCompanyId(companyId);
 
     logger.info("Company deleted", { companyId, deletedBy: userId });
   }

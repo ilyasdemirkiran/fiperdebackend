@@ -55,6 +55,7 @@ describe("CompanyService Unit Tests", () => {
       findPendingByPhoneAndCompany: mock(),
       updateStatus: mock(),
       delete: mock(),
+      cancelPendingByCompanyId: mock(),
     };
 
     mockUserRepo = {
@@ -327,16 +328,68 @@ describe("CompanyService Unit Tests", () => {
       );
     });
 
-    it("should throw AppError(403) if invite belongs to a different userId", async () => {
+    it("should throw AppError(403) if invite belongs to a different user and phone", async () => {
       (mockInviteRepo.findById as any).mockResolvedValue({
         _id: new ObjectId(),
         status: "pending",
         invitedUserId: "different-user",
+        invitedPhoneNumber: "+905559999999",
       });
+      (mockUserRepo.findById as any).mockResolvedValue({ _id: "user-1", phoneNumber: "+905551112233" });
 
       expect(companyService.respondToInvite("user-1", "invite-1", true)).rejects.toThrow(
         new AppError(403, "Invite does not belong to you")
       );
+    });
+
+    it("lets a user who re-registered with the invited number accept (stale invitedUserId)", async () => {
+      (mockInviteRepo.findById as any).mockResolvedValue({
+        _id: new ObjectId(),
+        status: "pending",
+        invitedUserId: "deleted-old-account",
+        invitedPhoneNumber: "+905551112233",
+        companyId: "comp-100",
+      });
+      (mockUserRepo.findById as any).mockResolvedValue({ _id: "user-1", phoneNumber: "+905551112233", role: "user" });
+      (mockCompanyRepo.findById as any).mockResolvedValue({ _id: new ObjectId() });
+
+      await companyService.respondToInvite("user-1", "invite-1", true);
+
+      expect(mockCompanyRepo.addUser).toHaveBeenCalledWith("comp-100", "user-1");
+      expect(mockUserRepo.update).toHaveBeenCalledWith("user-1", { companyId: "comp-100", role: "user" });
+    });
+
+    it("cancels an invite of a deleted company instead of attaching the user to it", async () => {
+      (mockInviteRepo.findById as any).mockResolvedValue({
+        _id: new ObjectId(),
+        status: "pending",
+        invitedUserId: "user-1",
+        companyId: "deleted-comp",
+      });
+      (mockUserRepo.findById as any).mockResolvedValue({ _id: "user-1", role: "user" });
+      (mockCompanyRepo.findById as any).mockResolvedValue(null);
+
+      expect(companyService.respondToInvite("user-1", "invite-1", true)).rejects.toThrow(
+        new AppError(404, "Company no longer exists")
+      );
+      await Promise.resolve();
+      expect(mockCompanyRepo.addUser).not.toHaveBeenCalled();
+      expect(mockUserRepo.update).not.toHaveBeenCalled();
+    });
+
+    it("keeps the sudo role when a sudo accepts an invite", async () => {
+      (mockInviteRepo.findById as any).mockResolvedValue({
+        _id: new ObjectId(),
+        status: "pending",
+        invitedUserId: "sudo-1",
+        companyId: "comp-100",
+      });
+      (mockUserRepo.findById as any).mockResolvedValue({ _id: "sudo-1", role: "sudo" });
+      (mockCompanyRepo.findById as any).mockResolvedValue({ _id: new ObjectId() });
+
+      await companyService.respondToInvite("sudo-1", "invite-1", true);
+
+      expect(mockUserRepo.update).toHaveBeenCalledWith("sudo-1", { companyId: "comp-100", role: "sudo" });
     });
 
     it("should reject invite properly when accept = false", async () => {
@@ -345,6 +398,7 @@ describe("CompanyService Unit Tests", () => {
         status: "pending",
         invitedUserId: "user-1",
       });
+      (mockUserRepo.findById as any).mockResolvedValue({ _id: "user-1", role: "user" });
 
       await companyService.respondToInvite("user-1", "invite-1", false);
 
@@ -363,6 +417,7 @@ describe("CompanyService Unit Tests", () => {
         _id: "user-1",
         companyId: undefined,
       });
+      (mockCompanyRepo.findById as any).mockResolvedValue({ _id: new ObjectId() });
 
       await companyService.respondToInvite("user-1", "invite-1", true);
 
@@ -550,6 +605,55 @@ describe("CompanyService Unit Tests", () => {
       });
       expect(mockDropCompanyDatabase).toHaveBeenCalledWith("comp-1");
       expect(mockCompanyRepo.delete).toHaveBeenCalledWith("comp-1");
+      expect(mockInviteRepo.cancelPendingByCompanyId).toHaveBeenCalledWith("comp-1");
+    });
+  });
+
+  describe("team edge cases", () => {
+    it("getMyCompany returns null for a user without a company", async () => {
+      (mockUserRepo.findById as any).mockResolvedValue({ _id: "u1", companyId: null });
+      expect(await companyService.getMyCompany("u1")).toBeNull();
+      expect(mockCompanyRepo.findById).not.toHaveBeenCalled();
+    });
+
+    it("getMyInvites hides invites of deleted companies", async () => {
+      (mockUserRepo.findById as any).mockResolvedValue({ _id: "u1", phoneNumber: "+905551112233" });
+      const liveId = new ObjectId();
+      (mockInviteRepo.findPendingByPhone as any).mockResolvedValue([
+        { _id: new ObjectId(), companyId: liveId.toHexString(), status: "pending" },
+        { _id: new ObjectId(), companyId: new ObjectId().toHexString(), status: "pending" },
+      ]);
+      (mockCompanyRepo.findByIds as any).mockResolvedValue([{ _id: liveId, name: "Canlı Firma" }]);
+
+      const invites = await companyService.getMyInvites("u1");
+      expect(invites).toHaveLength(1);
+      expect(invites[0]!.companyName).toBe("Canlı Firma");
+    });
+
+    it("a company admin cannot demote or remove a sudo who switched into the company", async () => {
+      (mockUserRepo.findById as any).mockImplementation(async (id: string) =>
+        id === "admin-1"
+          ? { _id: "admin-1", companyId: "comp-1", role: "admin" }
+          : { _id: "sudo-1", companyId: "comp-1", role: "sudo" },
+      );
+      (mockCompanyRepo.findById as any).mockResolvedValue({ _id: new ObjectId(), creatorUserId: "owner" });
+
+      expect(companyService.demoteUser("admin-1", "comp-1", "sudo-1")).rejects.toThrow(
+        new AppError(404, "Target user not found in company"),
+      );
+      expect(companyService.removeUserFromCompany("admin-1", "comp-1", "sudo-1")).rejects.toThrow(
+        new AppError(404, "Target user not found in company"),
+      );
+      await Promise.resolve();
+      expect(mockUserRepo.update).not.toHaveBeenCalled();
+    });
+
+    it("leaving a company keeps the sudo role", async () => {
+      (mockUserRepo.findById as any).mockResolvedValue({ _id: "sudo-1", companyId: "comp-1", role: "sudo" });
+      (mockCompanyRepo.findById as any).mockResolvedValue({ _id: new ObjectId(), creatorUserId: "owner" });
+
+      await companyService.leaveCompany("sudo-1");
+      expect(mockUserRepo.update).toHaveBeenCalledWith("sudo-1", { companyId: undefined, role: "sudo" });
     });
   });
 
