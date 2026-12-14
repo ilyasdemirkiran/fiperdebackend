@@ -12,7 +12,7 @@
 #
 # Ayarlar (ortam değişkeni):
 #   BACKUP_HOST       root@213.142.132.232
-#   REMOTE_DIR        /root/backups
+#   REMOTE_DIR        /root/backups/daily  (gece yedekleri; elle alınanlar için /root/backups)
 #   LOCAL_DIR         ~/Documents/fisoft/backups
 #   LOCAL_ENV_FILE    <repo>/.env.local   (local Mongo kullanıcı/şifresi buradan okunur)
 #   LOCAL_MONGO_URI   mongodb://127.0.0.1:2961/?directConnection=true&authSource=admin
@@ -21,7 +21,7 @@
 set -Eeuo pipefail
 
 BACKUP_HOST="${BACKUP_HOST:-root@213.142.132.232}"
-REMOTE_DIR="${REMOTE_DIR:-/root/backups}"
+REMOTE_DIR="${REMOTE_DIR:-/root/backups/daily}"
 LOCAL_DIR="${LOCAL_DIR:-$HOME/Documents/fisoft/backups}"
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 LOCAL_ENV_FILE="${LOCAL_ENV_FILE:-$REPO_DIR/.env.local}"

@@ -21,8 +21,9 @@
 #   ENV_FILE         /root/fiperdebackend/.env (yoksa script'in yanındaki .env)
 #   KEEP_DAYS        0  → eski yedekleri silme. Örn. 30 → 30 günden eski yedekleri sil
 #
-# Cron örneği (her gece 03:30, log dosyasına):
-#   30 3 * * * /root/fiperdebackend/backup-mongo.sh >> /root/backups/backup.log 2>&1
+# Zamanlama: prod'da /etc/cron.d/fiperde-mongo-backup her gece 03:30'da çalıştırır
+# (BACKUP_DIR=/root/backups/daily, KEEP_DAYS=10, log: /root/backups/backup.log).
+# Elle alınan yedekler /root/backups'ta durur, otomatik silme onlara dokunmaz.
 # ==============================================================================
 
 set -Eeuo pipefail
