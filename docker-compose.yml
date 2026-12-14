@@ -65,7 +65,8 @@ services:
         soft: 1048576
         hard: 1048576
     ports:
-      - "2961:27017"
+      # Yalnızca sunucunun kendisinden erişilir (internete kapalı). Uzaktan: ssh -N -L 27018:127.0.0.1:2961 fiperde
+      - "127.0.0.1:2961:27017"
     environment:
       - MONGO_INITDB_DATABASE=fiperde
       - MONGO_INITDB_ROOT_USERNAME=${MONGO_ROOT_USERNAME}
