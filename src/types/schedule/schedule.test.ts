@@ -32,12 +32,8 @@ describe("Schedule Validation Tests", () => {
       })
     ).not.toThrow();
 
-    // createdAt zorunlu (sunucu oluştururken atar)
-    expect(() =>
-      taskMetaSchema.parse({
-        name: "Ölçü Alma",
-      })
-    ).toThrow();
+    // createdAt'i sunucu atar; eksikse timestampSchema şu ana düşer (zod ≥ 4.6, prod'daki sürüm)
+    expect(taskMetaSchema.parse({ name: "Ölçü Alma" } as any).createdAt).toBeInstanceOf(Timestamp);
 
     expect(() =>
       taskMetaSchema.parse({
