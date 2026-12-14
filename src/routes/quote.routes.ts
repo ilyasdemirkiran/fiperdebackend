@@ -3,6 +3,7 @@ import type { Env } from "@/types/hono";
 import { QuoteService } from "@/services/quote.service";
 import { successResponse } from "@/utils/response";
 import {authMiddleware, requireCompany} from "@/middleware/auth";
+import {serializeWrites} from "@/middleware/serialize-writes";
 import {
   addCustomItemSchema,
   addItemsToRoomSchema,
@@ -36,6 +37,8 @@ function getService(): QuoteService {
 
 // Apply auth middleware
 quoteRoutes.use("*", authMiddleware, requireCompany);
+// Aynı kayda eşzamanlı yazmalar birbirini silmesin
+quoteRoutes.use("/:id/*", serializeWrites("quote", "id"));
 
 // ─── Static routes (MUST come before /:id) ──────────────────────────────────
 

@@ -3,6 +3,7 @@ import type {Env} from "@/types/hono";
 import {SaleService} from "@/services/sale.service";
 import {successResponse} from "@/utils/response";
 import {authMiddleware, requireCompany} from "@/middleware/auth";
+import {serializeWrites} from "@/middleware/serialize-writes";
 import {z} from "zod";
 import {toResponse, toResponseArray} from "@/utils/response-transformer";
 import {currencySchema} from "@/types/currency";
@@ -22,6 +23,8 @@ function getService(): SaleService {
 
 // Apply auth middleware
 saleRoutes.use("*", authMiddleware, requireCompany);
+// Aynı kayda eşzamanlı yazmalar birbirini silmesin
+saleRoutes.use("/:customerId/sales/:saleId/*", serializeWrites("sale", "saleId"));
 
 // Input schemas
 const createSaleSchema = z.object({
