@@ -1,6 +1,8 @@
 import {Hono} from "hono";
 import type {Env} from "@/types/hono";
 import {ManagementService} from "@/services/management.service";
+import {StatisticsService} from "@/services/statistics.service";
+import {STATISTICS_PERIODS, type StatisticsPeriod} from "@/types/management/statistics";
 import {AuthService} from "@/services/auth.service";
 import {VendorService} from "@/services/vendor.service";
 import {successResponse} from "@/utils/response";
@@ -15,6 +17,7 @@ import {vendorInputSchema} from "@/types/vendor/vendor";
 
 export const managementRoutes = new Hono<Env>();
 const authService = new AuthService();
+const statisticsService = new StatisticsService();
 
 // Apply auth middleware
 managementRoutes.use("*", authMiddleware);
@@ -41,6 +44,20 @@ function getVendorService(): VendorService {
 managementRoutes.get("/presence", async (c) => {
   const activeUsers = presenceService.getActivePresences();
   return c.json(successResponse(activeUsers));
+});
+
+// GET /management/statistics?days=7|30|90 - Signup, usage and conversion statistics of all companies
+managementRoutes.get("/statistics", async (c) => {
+  const requested = Number(c.req.query("days") ?? 30);
+  const days: StatisticsPeriod = STATISTICS_PERIODS.find((period) => period === requested) ?? 30;
+  return c.json(successResponse(await statisticsService.getStatistics(days)));
+});
+
+// PUT /management/companies/:id/statistics-exclusion - Leave an internal/test company out of the statistics
+managementRoutes.put("/companies/:id/statistics-exclusion", async (c) => {
+  const {excluded} = z.object({excluded: z.boolean()}).parse(await c.req.json());
+  await statisticsService.setExcluded(c.req.param("id"), excluded);
+  return c.json(successResponse({excluded}));
 });
 
 // =====================
