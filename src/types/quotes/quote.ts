@@ -76,7 +76,8 @@ export const quoteSchema = z.object({
   discountPercent: z.number().min(0).max(100).default(0),
   discountAmount: z.number().default(0).optional(), // Teklif geneli indirim tutarı
   totalAfterDiscount: z.number().default(0), // KDV hariç, teklif indirimi düşülmüş
-  createdAt: timestampSchema.default(Timestamp.now()),
+  // Fonksiyon olmalı: değer verilirse sunucunun açıldığı an tüm yeni tekliflere yazılır
+  createdAt: timestampSchema.default(() => Timestamp.now()),
   updatedAt: timestampSchema.optional(),
 });
 
