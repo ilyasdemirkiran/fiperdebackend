@@ -11,6 +11,7 @@ import {
   type AddCustomItemInput,
   type UpdateQuoteItemInput,
   type QuoteItemMeasure,
+  type QuoteItemUnitHint,
   MAX_ITEM_QUANTITY,
   type QuoteItemLabel
 } from "@/types/quotes/quote";
@@ -22,23 +23,28 @@ import { QuoteItemLabelRepository } from "@/repositories/quote-item-label.reposi
 import { getClient } from "@/config/database";
 import { computeQuoteSummary } from "@/services/quote-summary";
 import { measureQuantity } from "@/services/quote-measure";
+import { ProductCategoryService } from "@/services/product-category.service";
+import type { ProductCategory } from "@/types/vendor/product/product_category";
 
 export class QuoteService {
   private repository: QuoteRepository;
   private productRepository: ProductRepository;
   private customerService: CustomerService;
   private quoteItemLabelRepository: QuoteItemLabelRepository;
+  private categoryService: Pick<ProductCategoryService, "list">;
 
   constructor(
     repository?: QuoteRepository,
     productRepository?: ProductRepository,
     customerService?: CustomerService,
-    quoteItemLabelRepository?: QuoteItemLabelRepository
+    quoteItemLabelRepository?: QuoteItemLabelRepository,
+    categoryService?: Pick<ProductCategoryService, "list">
   ) {
     this.repository = repository ?? new QuoteRepository();
     this.productRepository = productRepository ?? new ProductRepository();
     this.customerService = customerService ?? new CustomerService();
     this.quoteItemLabelRepository = quoteItemLabelRepository ?? new QuoteItemLabelRepository();
+    this.categoryService = categoryService ?? new ProductCategoryService();
   }
 
   async createQuote(companyId: string, creatorId: string, creatorName: string, currency: Currency, conversions: QuoteConversion): Promise<Quote> {
@@ -203,6 +209,7 @@ export class QuoteService {
     }
 
     const newItems: QuoteItem[] = [];
+    let categories: ProductCategory[] | undefined;
 
     for (const input of itemsInput) {
       let product = await this.productRepository.findById(input.productId, companyId);
@@ -212,6 +219,9 @@ export class QuoteService {
       if (!product) {
         throw new AppError(400, `Product not found: ${input.productId}`, "PRODUCT_NOT_FOUND");
       }
+
+      if (product.categoryId) categories ??= await this.categoryService.list(companyId);
+      const unitHint = this.unitHintOf(categories?.find((c) => c.id === product.categoryId));
 
       const conversionRate = quote.conversions[product.currency];
       if (!conversionRate) {
@@ -236,6 +246,7 @@ export class QuoteService {
         publicName: "",
         description: input.description,
         quantity: input.quantity,
+        ...(unitHint && { unitHint }),
         unitPrice,
         originalCurrency: product.currency,
         convertedUnitPrice,
@@ -253,6 +264,12 @@ export class QuoteService {
 
     await this.repository.update(companyId, id, { rooms: quote.rooms });
     return await this.recalculateQuoteTotal(companyId, id);
+  }
+
+  /** Grubun birimi teklif satırının başlangıç birimidir; adetli grupta ipucu gerekmez */
+  private unitHintOf(category: ProductCategory | undefined): QuoteItemUnitHint | undefined {
+    if (!category || category.unit === "piece") return undefined;
+    return { unit: category.unit, ...(category.pleat && { pleat: category.pleat }) };
   }
 
   /** Ölçüden m² / metre; sınır dışıysa 400 */
@@ -415,10 +432,13 @@ export class QuoteService {
     if (updates.measure) {
       item.quantity = this.quantityOf(updates.measure);
       item.measure = updates.measure;
+      delete item.unitHint;
     } else if (updates.measure === null || updates.quantity !== undefined) {
       // Adede dönüş. Ölçüyü bilmeyen eski uygulama yalnızca miktar gönderir: ölçü de geçersiz kalır
       item.quantity = updates.quantity ?? item.measure?.count ?? item.quantity;
       delete item.measure;
+      // Kullanıcı adedi seçti: grubun birimi bir daha önerilmez
+      if (updates.measure === null) delete item.unitHint;
     }
     if (updates.customPrice !== undefined) {
       item.unitPrice = updates.customPrice;

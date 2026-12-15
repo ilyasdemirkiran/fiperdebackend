@@ -19,6 +19,7 @@ describe("QuoteService Unit Tests", () => {
 
   const companyId = "comp-1";
   const quoteId = "quote-1";
+  let listCategories: ReturnType<typeof mock>;
 
   beforeEach(() => {
     spyOn(logger, "info").mockImplementation(() => {});
@@ -50,12 +51,62 @@ describe("QuoteService Unit Tests", () => {
       delete: mock(),
     };
 
+    listCategories = mock(async () => [
+      { id: "tul", name: "Tül", system: true, unit: "pleat", pleat: 2.5, hidden: false },
+      { id: "aksesuar", name: "Aksesuar", system: true, unit: "piece", hidden: false },
+    ]);
     quoteService = new QuoteService(
       mockQuoteRepo as QuoteRepository,
       mockProductRepo as ProductRepository,
       mockCustomerService as CustomerService,
-      mockLabelRepo as QuoteItemLabelRepository
+      mockLabelRepo as QuoteItemLabelRepository,
+      { list: listCategories }
     );
+  });
+
+  describe("Unit from the product group", () => {
+    const item = (rooms: any) => rooms[0].items[0];
+    const quoteWith = (items: any[]) => ({
+      _id: quoteId, status: "draft", currency: "TRY", conversions: { TRY: 1, USD: 35, EUR: 38 }, rooms: [{ id: "r1", name: "Salon", items }], discountPercent: 0,
+    });
+    const add = async (product: object) => {
+      (mockQuoteRepo.findById as any).mockResolvedValue(quoteWith([]));
+      (mockQuoteRepo.update as any).mockImplementation((_c: string, _i: string, u: any) => Promise.resolve(u));
+      (mockProductRepo.findById as any).mockResolvedValue({ _id: new ObjectId(), name: "Ürün", price: 100, currency: "TRY", ...product });
+      await quoteService.addItemsToRoom(companyId, quoteId, "r1", [{ productId: "507f1f77bcf86cd799439011", quantity: 1 }]);
+      return item((mockQuoteRepo.update as any).mock.calls[0][2].rooms);
+    };
+
+    it("opens the row with the group's unit without changing the price", async () => {
+      const added = await add({ categoryId: "tul" });
+      expect(added.unitHint).toEqual({ unit: "pleat", pleat: 2.5 });
+      expect(added).not.toHaveProperty("measure");
+      expect(added.totalPrice).toBe(100);
+    });
+
+    it("gives no hint for piece groups, unknown groups and ungrouped products", async () => {
+      expect(await add({ categoryId: "aksesuar" })).not.toHaveProperty("unitHint");
+      (mockQuoteRepo.update as any).mockClear();
+      expect(await add({ categoryId: "silinmis" })).not.toHaveProperty("unitHint");
+      (mockQuoteRepo.update as any).mockClear();
+      listCategories.mockClear();
+      expect(await add({})).not.toHaveProperty("unitHint");
+      expect(listCategories).not.toHaveBeenCalled();
+    });
+
+    it("drops the hint once the user enters a measure or picks pieces, keeps it on other edits", async () => {
+      const base = { id: "i1", name: "Tül", quantity: 1, unitPrice: 100, originalCurrency: "TRY", convertedUnitPrice: 100, totalPrice: 100, unitHint: { unit: "pleat", pleat: 2.5 } };
+      const edit = async (updates: any) => {
+        (mockQuoteRepo.update as any).mockReset();
+        (mockQuoteRepo.findById as any).mockResolvedValue(quoteWith([{ ...base }]));
+        (mockQuoteRepo.update as any).mockImplementation((_c: string, _i: string, u: any) => Promise.resolve(u));
+        await quoteService.updateItem(companyId, quoteId, "r1", "i1", updates);
+        return item((mockQuoteRepo.update as any).mock.calls[0][2].rooms);
+      };
+      expect(await edit({ measure: { unit: "pleat", width: 200, pleat: 2.5, count: 1 } })).not.toHaveProperty("unitHint");
+      expect(await edit({ measure: null })).not.toHaveProperty("unitHint");
+      expect((await edit({ customPrice: 90 })).unitHint).toEqual(base.unitHint as any);
+    });
   });
 
   describe("createQuote", () => {

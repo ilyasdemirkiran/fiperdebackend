@@ -28,6 +28,10 @@ export const quoteItemMeasureSchema = z.discriminatedUnion("unit", [
 ]);
 export type QuoteItemMeasure = z.infer<typeof quoteItemMeasureSchema>;
 
+/** Ürün grubundan gelen birim: ölçü girilene kadar satır bu birimle açılır (fiyatı etkilemez) */
+export const quoteItemUnitHintSchema = z.object({ unit: z.enum(["m2", "pleat"]), pleat: z.number().min(1).max(10).optional() });
+export type QuoteItemUnitHint = z.infer<typeof quoteItemUnitHintSchema>;
+
 export const quoteItemSchema = z.object({
   id: z.string(), // Local ID within the quote/room
   productId: z.custom<ObjectId>().optional(),
@@ -36,6 +40,7 @@ export const quoteItemSchema = z.object({
   description: z.string().max(300, "Açıklama en fazla 300 karakter olabilir").optional(),
   quantity: z.number().min(0).default(0), // Fiyatla çarpılan miktar: adet, m² ya da metre (measure varsa ondan hesaplanır)
   measure: quoteItemMeasureSchema.optional(),
+  unitHint: quoteItemUnitHintSchema.optional(),
   unitPrice: z.number(), // Original price in originalCurrency
   originalCurrency: currencySchema,
   convertedUnitPrice: z.number(), // Price in quote base currency (using conversion rate)
