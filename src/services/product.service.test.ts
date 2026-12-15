@@ -19,6 +19,7 @@ describe("ProductService Unit Tests", () => {
   const companyId = "comp-1";
   const productId = "507f1f77bcf86cd799439011";
   const vendorId = "507f191e810c19729de860ea";
+  let assertCategory: ReturnType<typeof mock>;
 
   beforeEach(() => {
     spyOn(logger, "info").mockImplementation(() => {});
@@ -48,11 +49,50 @@ describe("ProductService Unit Tests", () => {
       findAll: mock(),
     };
 
+    assertCategory = mock(async () => {});
     productService = new ProductService(
       mockProductRepo as ProductRepository,
       mockVendorRepo as VendorRepository,
-      mockPriceRateRepo as VendorPriceRateRepository
+      mockPriceRateRepo as VendorPriceRateRepository,
+      { assertExists: assertCategory }
     );
+  });
+
+  describe("product group", () => {
+    beforeEach(() => {
+      (mockProductRepo.exists as any).mockResolvedValue(true);
+      (mockProductRepo.update as any).mockImplementation(async (_id: string, u: any) => u);
+      (mockProductRepo.create as any).mockImplementation(async (p: any) => p);
+    });
+
+    it("lists the group only on products that have one", async () => {
+      const row = { _id: "1", name: "A", code: "A1", price: 10, currency: "TRY" };
+      (mockProductRepo.findAllForList as any).mockResolvedValue([{ ...row, categoryId: "tul" }, row]);
+      (mockPriceRateRepo.findAll as any).mockResolvedValue([]);
+      const [grouped, ungrouped] = await productService.listAllProductsForCompany(companyId);
+      expect(grouped!.categoryId).toBe("tul");
+      expect(ungrouped).not.toHaveProperty("categoryId");
+    });
+
+    it("saves the group with a new product", async () => {
+      const created = await productService.createProduct(companyId, { name: "Tül", code: "T1", price: 5, currency: "TRY", categoryId: "tul" });
+      expect(created.categoryId).toBe("tul");
+      expect(assertCategory).toHaveBeenCalledWith(companyId, "tul");
+    });
+
+    it("sets, clears or leaves the group on update", async () => {
+      await productService.updateProduct(companyId, productId, { categoryId: "stor" });
+      expect(mockProductRepo.update).toHaveBeenLastCalledWith(productId, expect.objectContaining({ categoryId: "stor" }), companyId, []);
+
+      await productService.updateProduct(companyId, productId, { categoryId: null });
+      expect((mockProductRepo.update as any).mock.lastCall[1]).not.toHaveProperty("categoryId");
+      expect((mockProductRepo.update as any).mock.lastCall[3]).toEqual(["categoryId"]);
+
+      // Grubu bilmeyen eski uygulama alanı göndermez: grup silinmez
+      await productService.updateProduct(companyId, productId, { name: "Yeni" });
+      expect((mockProductRepo.update as any).mock.lastCall[1]).not.toHaveProperty("categoryId");
+      expect((mockProductRepo.update as any).mock.lastCall[3]).toEqual([]);
+    });
   });
 
   describe("listProductsForCompany & Price Rates", () => {

@@ -38,6 +38,8 @@ export const createProductSchema = z.object({
     .max(1000)
     .optional()
     .transform((val) => (val && val.trim() !== "" ? val : undefined)),
+  /** Ürün grubu; null / boş: grupsuz */
+  categoryId: z.string().max(50).nullish(),
 });
 
 const updateProductSchema = createProductSchema.partial();

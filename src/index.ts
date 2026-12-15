@@ -11,6 +11,7 @@ import { saleRoutes } from "@/routes/sale.routes";
 import { customerNoteRoutes } from "@/routes/customer-note.routes";
 import { vendorRoutes } from "@/routes/vendor.routes";
 import { productRoutes } from "@/routes/product.routes";
+import { productCategoryRoutes } from "@/routes/product-category.routes";
 import { vendorAttachmentRoutes } from "@/routes/vendor-attachment.routes";
 import { managementRoutes } from "@/routes/management.routes";
 import { errorHandler } from "@/middleware/error-handler";
@@ -107,7 +108,7 @@ app.route("/api/customers", customerRoutes);
 app.route("/api/labels", labelRoutes);
 
 // Katalog yazmaları firmanın katalog sürümünü artırır (uygulama heartbeat'te görüp listeleri yeniler)
-for (const path of ["/api/vendors/*", "/api/products/*", "/api/vendor-price-rates/*"]) {
+for (const path of ["/api/vendors/*", "/api/products/*", "/api/product-categories/*", "/api/vendor-price-rates/*"]) {
   app.use(path, bumpCatalogVersionOnWrite());
 }
 
@@ -115,6 +116,7 @@ app.route("/api/vendors", vendorRoutes);
 app.route("/api/vendors", vendorAttachmentRoutes);
 
 app.route("/api/products", productRoutes);
+app.route("/api/product-categories", productCategoryRoutes);
 app.route("/api/vendor-price-rates", vendorPriceRateRoutes);
 
 app.route("/api/quotes", quoteRoutes);

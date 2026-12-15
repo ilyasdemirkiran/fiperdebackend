@@ -1,6 +1,7 @@
 import { ProductRepository, type ProductListRow } from "@/repositories/product.repository";
 import { VendorRepository } from "@/repositories/vendor.repository";
 import { VendorPriceRateRepository } from "@/repositories/vendor-price-rate.repository";
+import { ProductCategoryService } from "@/services/product-category.service";
 import type { Product } from "@/types/vendor/product/product";
 import type { Vendor } from "@/types/vendor/vendor";
 import { AppError } from "@/middleware/error-handler";
@@ -12,7 +13,7 @@ import { ObjectId } from "mongodb";
  * Liste uçlarının (`/products/list/all`, `/products/vendor/:id`) yanıt satırı. Boş açıklama ve fiyat oranı
  * uygulanmayan ürünün `priceWithRate`'i yazılmaz: istemci `priceWithRate ?? price` okur, sonuç aynıdır.
  */
-export type ProductListItem = Pick<Product, "_id" | "name" | "code" | "price" | "currency" | "vendorId" | "description"> & {
+export type ProductListItem = Pick<Product, "_id" | "name" | "code" | "price" | "currency" | "vendorId" | "description" | "categoryId"> & {
   priceWithRate?: number;
 };
 
@@ -20,6 +21,7 @@ const toListItem = (row: ProductListRow, rateMap: Map<string, number>): ProductL
   const item: ProductListItem = { _id: row._id, name: row.name, code: row.code, price: row.price, currency: row.currency };
   if (row.vendorId) item.vendorId = row.vendorId;
   if (row.description) item.description = row.description;
+  if (row.categoryId) item.categoryId = row.categoryId;
   const rate = row.vendorId ? (rateMap.get(String(row.vendorId)) ?? 0) : 0;
   const priceWithRate = parseFloat((row.price * (1 + rate / 100)).toFixed(2));
   if (priceWithRate !== row.price) item.priceWithRate = priceWithRate;
@@ -30,15 +32,18 @@ export class ProductService {
   private repository: ProductRepository;
   private vendorRepository: VendorRepository;
   private priceRateRepository: VendorPriceRateRepository;
+  private categoryService: Pick<ProductCategoryService, "assertExists">;
 
   constructor(
     repository?: ProductRepository,
     vendorRepository?: VendorRepository,
-    priceRateRepository?: VendorPriceRateRepository
+    priceRateRepository?: VendorPriceRateRepository,
+    categoryService?: Pick<ProductCategoryService, "assertExists">
   ) {
     this.repository = repository ?? new ProductRepository();
     this.vendorRepository = vendorRepository ?? new VendorRepository();
     this.priceRateRepository = priceRateRepository ?? new VendorPriceRateRepository();
+    this.categoryService = categoryService ?? new ProductCategoryService();
   }
 
   /**
@@ -117,9 +122,11 @@ export class ProductService {
       currency: "TRY" | "USD" | "EUR";
       vendorId?: string;
       description?: string;
+      categoryId?: string | null;
     }
   ): Promise<Product> {
     let vendorName: string | undefined;
+    if (data.categoryId) await this.categoryService.assertExists(companyId, data.categoryId);
 
     // Verify vendor exists in company database if vendorId is provided
     if (data.vendorId) {
@@ -137,6 +144,7 @@ export class ProductService {
       currency: data.currency,
       vendorName,
       description: data.description,
+      ...(data.categoryId && { categoryId: data.categoryId }),
       createdAt: Timestamp.now(),
     };
 
@@ -175,8 +183,10 @@ export class ProductService {
   async updateProduct(
     companyId: string,
     id: string,
-    updates: Partial<Pick<Product, "name" | "code" | "price" | "currency" | "description">> & {
+    { categoryId, ...updates }: Partial<Pick<Product, "name" | "code" | "price" | "currency" | "description">> & {
       vendorId?: string | ObjectId;
+      /** null / boş: gruptan çıkar; alan yoksa grup değişmez (grubu bilmeyen eski uygulama) */
+      categoryId?: string | null;
     }
   ): Promise<Product> {
     const exists = await this.repository.exists(id, companyId);
@@ -193,8 +203,11 @@ export class ProductService {
       vendorName = vendor.name;
     }
 
+    if (categoryId) await this.categoryService.assertExists(companyId, categoryId);
+
     const updatePayload: any = {
       ...updates,
+      ...(categoryId && { categoryId }),
       updatedAt: Timestamp.now(),
     };
     if (updates.vendorId) {
@@ -202,7 +215,12 @@ export class ProductService {
       updatePayload.vendorName = vendorName;
     }
 
-    const updated = await this.repository.update(id, updatePayload, companyId);
+    const updated = await this.repository.update(
+      id,
+      updatePayload,
+      companyId,
+      categoryId !== undefined && !categoryId ? ["categoryId"] : []
+    );
 
     if (!updated) {
       throw new AppError(500, "Failed to update product", "UPDATE_FAILED");

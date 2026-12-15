@@ -4,6 +4,7 @@ import type {Company} from "@/types/company/company";
 import type {FIUser} from "@/types/user/fi_user";
 import type {Vendor} from "@/types/vendor/vendor";
 import type {Product} from "@/types/vendor/product/product";
+import type {ProductCategoryDb} from "@/types/vendor/product/product_category";
 import type {CompanyInvite} from "@/types/company/company_invite";
 import type {Subscription} from "@/types/subscription/subscription";
 import type {VendorDocument} from "@/types/vendor/vendor_document";
@@ -25,6 +26,7 @@ export const CORE_COLLECTIONS = {
     price_rates: "vendor_price_rates",
   },
   products: "products",
+  productCategories: "product_categories",
 };
 
 export function getCompaniesCollection(): Collection<Company> {
@@ -73,6 +75,10 @@ export function getProductsCollection(): Collection<Product> {
 
 export function getCompanyProductsCollection(companyId: string): Collection<Product> {
   return getDatabaseForCompany(companyId).collection<Product>(CORE_COLLECTIONS.products);
+}
+
+export function getProductCategoriesCollection(companyId: string): Collection<ProductCategoryDb> {
+  return getDatabaseForCompany(companyId).collection<ProductCategoryDb>(CORE_COLLECTIONS.productCategories);
 }
 
 export function getCompanyNotesCollection(): Collection<CompanyNoteDb> {

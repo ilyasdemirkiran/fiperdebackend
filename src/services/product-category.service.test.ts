@@ -1,0 +1,97 @@
+import { beforeEach, describe, expect, it, mock } from "bun:test";
+import { ProductCategoryService } from "./product-category.service";
+import { type ProductCategoryDb, SYSTEM_CATEGORIES } from "@/types/vendor/product/product_category";
+
+const companyId = "comp-1";
+
+describe("ProductCategoryService", () => {
+  let rows: Map<string, ProductCategoryDb>;
+  let products: { setCategory: ReturnType<typeof mock>; clearCategory: ReturnType<typeof mock> };
+  let service: ProductCategoryService;
+
+  beforeEach(() => {
+    rows = new Map();
+    products = { setCategory: mock(async (_c: string, ids: string[]) => ids.length), clearCategory: mock(async () => {}) };
+    service = new ProductCategoryService(
+      {
+        findAll: async () => [...rows.values()].map((row) => ({ ...row })),
+        create: async (_companyId, row) => void rows.set(row._id, row),
+        upsert: async (_companyId, id, set, unset = []) => {
+          const next: any = { ...(rows.get(id) ?? { _id: id }), ...set };
+          for (const field of unset) delete next[field];
+          rows.set(id, next);
+        },
+        delete: async (_companyId, id) => void rows.delete(id),
+      },
+      products as any
+    );
+  });
+
+  const get = async (id: string) => (await service.list(companyId)).find((c) => c.id === id);
+
+  it("gives every company the built-in groups without storing anything", async () => {
+    const list = await service.list(companyId);
+    expect(list.map((c) => c.id)).toEqual(SYSTEM_CATEGORIES.map((c) => c.id));
+    expect(list.every((c) => c.system && !c.hidden)).toBe(true);
+    expect(rows.size).toBe(0);
+  });
+
+  it("prices sheers and drapes by pleated metre, blinds by m² and accessories by piece", async () => {
+    const units = Object.fromEntries((await service.list(companyId)).map((c) => [c.id, c.unit]));
+    expect(units).toMatchObject({ tul: "pleat", fon: "pleat", stor: "m2", zebra: "m2", plise: "m2", jaluzi: "m2", dikey: "m2", motor: "piece", aksesuar: "piece" });
+    // Korniş pilesiz düz metredir: varsayılan 1:2 fiyatı ikiye katlardı
+    expect(await get("kornis")).toMatchObject({ unit: "pleat", pleat: 1 });
+    expect(await get("stor")).not.toHaveProperty("pleat");
+  });
+
+  it("stores only what the company changed on a built-in group", async () => {
+    expect(await service.update(companyId, "zebra", { hidden: true })).toMatchObject({ id: "zebra", hidden: true, unit: "m2" });
+    expect([...rows.values()]).toEqual([{ _id: "zebra", hidden: true }]);
+    expect((await service.update(companyId, "zebra", { hidden: false })).hidden).toBe(false);
+  });
+
+  it("changes a group's unit and drops the pleat ratio when it no longer applies", async () => {
+    expect(await service.update(companyId, "tul", { pleat: 3 })).toMatchObject({ unit: "pleat", pleat: 3 });
+    const byPiece = await service.update(companyId, "tul", { unit: "piece" });
+    expect(byPiece.unit).toBe("piece");
+    expect(byPiece).not.toHaveProperty("pleat");
+    expect(rows.get("tul")).not.toHaveProperty("pleat");
+  });
+
+  it("creates a company group and lists it after the built-in ones", async () => {
+    const created = await service.create(companyId, { name: "Halı", unit: "m2", pleat: 3 });
+    expect(created).toMatchObject({ name: "Halı", unit: "m2", system: false, hidden: false });
+    expect(created).not.toHaveProperty("pleat");
+    expect((await service.list(companyId)).at(-1)?.id).toBe(created.id);
+  });
+
+  it("rejects a name that already exists, also a built-in or differently cased one", async () => {
+    await service.create(companyId, { name: "Döşemelik", unit: "pleat" });
+    await expect(service.create(companyId, { name: " DÖŞEMELİK ", unit: "m2" })).rejects.toMatchObject({ code: "CATEGORY_EXISTS" });
+    await expect(service.create(companyId, { name: "stor", unit: "m2" })).rejects.toMatchObject({ code: "CATEGORY_EXISTS" });
+  });
+
+  it("renames a company group but not a built-in one", async () => {
+    const { id } = await service.create(companyId, { name: "Halı", unit: "m2" });
+    expect((await service.update(companyId, id, { name: "Halı & Kilim" })).name).toBe("Halı & Kilim");
+    await expect(service.update(companyId, "tul", { name: "Perde" })).rejects.toMatchObject({ code: "CATEGORY_BUILT_IN" });
+  });
+
+  it("deletes a company group after freeing its products, never a built-in one", async () => {
+    const { id } = await service.create(companyId, { name: "Halı", unit: "m2" });
+    await service.delete(companyId, id);
+    expect(products.clearCategory).toHaveBeenCalledWith(companyId, id);
+    expect(await get(id)).toBeUndefined();
+    await expect(service.delete(companyId, "tul")).rejects.toMatchObject({ code: "CATEGORY_BUILT_IN" });
+  });
+
+  it("assigns products in bulk and changes nothing when one group is unknown", async () => {
+    const assignments = [{ categoryId: "tul", productIds: ["a", "b"] }, { categoryId: null, productIds: ["c"] }];
+    expect(await service.assign(companyId, assignments)).toBe(3);
+    expect(products.setCategory).toHaveBeenCalledWith(companyId, ["c"], null);
+
+    products.setCategory.mockClear();
+    await expect(service.assign(companyId, [assignments[0]!, { categoryId: "yok", productIds: ["d"] }])).rejects.toMatchObject({ code: "CATEGORY_NOT_FOUND" });
+    expect(products.setCategory).not.toHaveBeenCalled();
+  });
+});

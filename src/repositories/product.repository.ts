@@ -10,9 +10,9 @@ import { getCompanyProductsCollection, getProductsCollection } from "@/repositor
  * createdAt/updatedAt, sourceProductId ve vendorName (tedarikçi listesinden gelir) okunmaz: binlerce üründe
  * yanıtın ~%40'ı bunlardı.
  */
-const LIST_PROJECTION = { name: 1, code: 1, price: 1, currency: 1, vendorId: 1, description: 1 } as const;
+const LIST_PROJECTION = { name: 1, code: 1, price: 1, currency: 1, vendorId: 1, description: 1, categoryId: 1 } as const;
 
-export type ProductListRow = Pick<Product, "_id" | "name" | "code" | "price" | "currency" | "vendorId"> & {
+export type ProductListRow = Pick<Product, "_id" | "name" | "code" | "price" | "currency" | "vendorId" | "categoryId"> & {
   /** Eski kayıtlarda null olabilir */
   description?: string | null;
 };
@@ -204,12 +204,31 @@ export class ProductRepository {
     }
   }
 
-  async update(id: string, updates: Partial<Product>, companyId?: string): Promise<Product | null> {
+  /** Ürünleri gruba alır; null gruptan çıkarır. Değişen ürün sayısını döner. */
+  async setCategory(companyId: string, productIds: string[], categoryId: string | null): Promise<number> {
+    const result = await this.getCollection(companyId).updateMany(
+      { _id: { $in: productIds.map((id) => new ObjectId(id)) } },
+      categoryId === null ? { $unset: { categoryId: "" } } : { $set: { categoryId } }
+    );
+    return result.modifiedCount;
+  }
+
+  /** Silinen grubun ürünleri grupsuz kalır */
+  async clearCategory(companyId: string, categoryId: string): Promise<void> {
+    await this.getCollection(companyId).updateMany({ categoryId }, { $unset: { categoryId: "" } });
+  }
+
+  async update(
+    id: string,
+    updates: Partial<Product>,
+    companyId?: string,
+    unset: (keyof Product)[] = []
+  ): Promise<Product | null> {
     try {
       const collection = this.getCollection(companyId);
       return await collection.findOneAndUpdate(
         { _id: new ObjectId(id) },
-        { $set: updates },
+        { $set: updates, ...(unset.length > 0 && { $unset: Object.fromEntries(unset.map((field) => [field, ""])) }) },
         { returnDocument: "after" }
       );
     } catch (error) {

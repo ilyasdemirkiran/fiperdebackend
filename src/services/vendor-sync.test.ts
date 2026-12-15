@@ -25,6 +25,14 @@ describe("vendor-sync", () => {
     expect(cleared.unset).toContain("description");
   });
 
+  it("planProductSync keeps the group the company gave to its copy", () => {
+    const master = product({ name: "Tül", code: "T1", price: 20 });
+    const copy = product({ name: "Tül", code: "T1", price: 10, sourceProductId: master._id.toString(), vendorName: "V", categoryId: "tul" });
+    const [update] = planProductSync([master], [copy], "V").toUpdate;
+    expect(update).toMatchObject({ set: { price: 20 }, unset: [] });
+    expect(update!.set).not.toHaveProperty("categoryId");
+  });
+
   it("planProductSync creates, updates linked, links legacy, deletes removed and keeps company-own", () => {
     const kept = product({ name: "Fiyat", code: "F1", price: 5 });
     const renamed = product({ name: "Yeni Ad", code: "R1" });
