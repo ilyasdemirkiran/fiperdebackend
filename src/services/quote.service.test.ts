@@ -711,6 +711,69 @@ describe("QuoteService Unit Tests", () => {
     });
   });
 
+  describe("Measured items (m² / pleat)", () => {
+    const setup = (item: Partial<Quote["rooms"][0]["items"][0]> = {}) => {
+      const quote = {
+        _id: new ObjectId(), companyId, quoteNumber: "QT-1", creatorId: "u", currency: "TRY",
+        conversions: { TRY: 1, USD: 1, EUR: 1 }, status: "draft", total: 0, discountPercent: 0,
+        totalAfterDiscount: 0, createdAt: Timestamp.now(),
+        rooms: [{
+          id: "room-1", name: "Salon", total: 0,
+          items: [{
+            id: "item-1", name: "Stor", publicName: "", quantity: 2, unitPrice: 400, originalCurrency: "TRY",
+            convertedUnitPrice: 400, discountAmount: 0, totalPrice: 800, ...item,
+          }],
+        }],
+      } as Quote;
+      (mockQuoteRepo.findById as any).mockResolvedValue(quote);
+      (mockQuoteRepo.update as any).mockImplementation((_c: string, _i: string, u: any) => Promise.resolve({ ...quote, ...u }));
+    };
+    const m2 = { unit: "m2", width: 250, height: 260, count: 2 } as const;
+    const update = async (updates: Parameters<QuoteService["updateItem"]>[4]) =>
+      (await quoteService.updateItem(companyId, quoteId, "room-1", "item-1", updates)).rooms[0]!.items[0]!;
+
+    it("prices the line by area", async () => {
+      setup();
+      const item = await update({ measure: m2 });
+      expect(item.measure).toEqual(m2);
+      expect(item.quantity).toBe(13);
+      expect(item.totalPrice).toBe(5200);
+    });
+
+    it("prices the line by pleated metres", async () => {
+      setup({ unitPrice: 300 });
+      const item = await update({ measure: { unit: "pleat", width: 247.5, pleat: 2.5, count: 1 } });
+      expect(item.quantity).toBe(6.1875);
+      expect(item.totalPrice).toBe(1856.25);
+    });
+
+    it("returns to the piece count when the measure is cleared", async () => {
+      setup({ quantity: 13, measure: m2 });
+      const item = await update({ measure: null });
+      expect(item.quantity).toBe(2);
+      expect("measure" in item).toBe(false);
+    });
+
+    it("drops the measure when an older app only sends a quantity", async () => {
+      setup({ quantity: 13, measure: m2 });
+      const item = await update({ quantity: 5 });
+      expect(item.quantity).toBe(5);
+      expect("measure" in item).toBe(false);
+    });
+
+    it("keeps the measure when only the price changes", async () => {
+      setup({ quantity: 13, measure: m2 });
+      const item = await update({ customPrice: 100 });
+      expect(item.measure).toEqual(m2);
+      expect(item.totalPrice).toBe(1300);
+    });
+
+    it("rejects a measure whose computed quantity is above the limit", async () => {
+      setup();
+      await expect(update({ measure: { unit: "m2", width: 10_000, height: 10_000, count: 11 } })).rejects.toThrow(AppError);
+    });
+  });
+
   describe("addCustomItemToRoom with description & VAT", () => {
     it("should save description and vatRate when adding custom item", async () => {
       const quote: Quote = {

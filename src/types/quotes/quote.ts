@@ -14,13 +14,26 @@ const maxQuantityMessage = "Miktar en fazla 100.000 olabilir";
 export const quoteItemDiscountTypeSchema = z.enum(["percentage", "amount"]);
 export type QuoteItemDiscountType = z.infer<typeof quoteItemDiscountTypeSchema>;
 
+/**
+ * Ölçüyle fiyatlanan satır. Ölçüler cm, `count` aynı ölçüden kaç tane olduğu.
+ * m2: en × boy · pleat: en × pile (metre). Alan yoksa satır adetle fiyatlanır.
+ */
+const measureLengthSchema = z.number().positive().max(10_000, "Ölçü en fazla 10.000 cm olabilir");
+const measureCountSchema = z.number().int().positive().max(MAX_ITEM_QUANTITY, maxQuantityMessage);
+export const quoteItemMeasureSchema = z.discriminatedUnion("unit", [
+  z.object({ unit: z.literal("m2"), width: measureLengthSchema, height: measureLengthSchema, count: measureCountSchema }),
+  z.object({ unit: z.literal("pleat"), width: measureLengthSchema, pleat: z.number().min(1).max(10), count: measureCountSchema }),
+]);
+export type QuoteItemMeasure = z.infer<typeof quoteItemMeasureSchema>;
+
 export const quoteItemSchema = z.object({
   id: z.string(), // Local ID within the quote/room
   productId: z.custom<ObjectId>().optional(),
   name: z.string(),
   publicName: z.string().default(""),
   description: z.string().max(300, "Açıklama en fazla 300 karakter olabilir").optional(),
-  quantity: z.number().min(0).default(0),
+  quantity: z.number().min(0).default(0), // Fiyatla çarpılan miktar: adet, m² ya da metre (measure varsa ondan hesaplanır)
+  measure: quoteItemMeasureSchema.optional(),
   unitPrice: z.number(), // Original price in originalCurrency
   originalCurrency: currencySchema,
   convertedUnitPrice: z.number(), // Price in quote base currency (using conversion rate)
@@ -122,6 +135,7 @@ export const addItemsToRoomSchema = z.object({
 
 export const updateQuoteItemSchema = z.object({
   quantity: z.number().positive().max(MAX_ITEM_QUANTITY, maxQuantityMessage).optional(),
+  measure: quoteItemMeasureSchema.nullable().optional(), // null: adede dön
   customPrice: z.number().optional(),
   discountType: quoteItemDiscountTypeSchema.nullable().optional(),
   discountValue: z.number().min(0).nullable().optional(),

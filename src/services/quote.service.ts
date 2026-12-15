@@ -10,6 +10,8 @@ import {
   type AddItemsToRoomInput,
   type AddCustomItemInput,
   type UpdateQuoteItemInput,
+  type QuoteItemMeasure,
+  MAX_ITEM_QUANTITY,
   type QuoteItemLabel
 } from "@/types/quotes/quote";
 import { AppError } from "@/middleware/error-handler";
@@ -19,6 +21,7 @@ import type { Currency } from "@/types/currency";
 import { QuoteItemLabelRepository } from "@/repositories/quote-item-label.repository";
 import { getClient } from "@/config/database";
 import { computeQuoteSummary } from "@/services/quote-summary";
+import { measureQuantity } from "@/services/quote-measure";
 
 export class QuoteService {
   private repository: QuoteRepository;
@@ -377,6 +380,7 @@ export class QuoteService {
     itemId: string,
     updates: {
       quantity?: number;
+      measure?: QuoteItemMeasure | null;
       customPrice?: number;
       discountType?: "percentage" | "amount" | null;
       discountValue?: number | null;
@@ -397,8 +401,17 @@ export class QuoteService {
       throw new AppError(404, "Item not found", "ITEM_NOT_FOUND");
     }
 
-    if (updates.quantity !== undefined) {
-      item.quantity = updates.quantity;
+    if (updates.measure) {
+      const quantity = measureQuantity(updates.measure);
+      if (quantity <= 0 || quantity > MAX_ITEM_QUANTITY) {
+        throw new AppError(400, "Ölçüden hesaplanan miktar geçersiz", "INVALID_MEASURE");
+      }
+      item.measure = updates.measure;
+      item.quantity = quantity;
+    } else if (updates.measure === null || updates.quantity !== undefined) {
+      // Adede dönüş. Ölçüyü bilmeyen eski uygulama yalnızca miktar gönderir: ölçü de geçersiz kalır
+      item.quantity = updates.quantity ?? item.measure?.count ?? item.quantity;
+      delete item.measure;
     }
     if (updates.customPrice !== undefined) {
       item.unitPrice = updates.customPrice;
