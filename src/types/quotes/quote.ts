@@ -87,8 +87,11 @@ export const quoteSchema = z.object({
   totalVat: z.number().default(0).optional(), // Teklif indirimi sonrası KDV
   totalWithVat: z.number().default(0).optional(), // Ödenecek genel toplam = totalAfterDiscount + totalVat
   discountPercent: z.number().min(0).max(100).default(0),
-  discountAmount: z.number().default(0).optional(), // Teklif geneli indirim tutarı
+  discountAmount: z.number().default(0).optional(), // Sepet indiriminin KDV hariç kısmı
   totalAfterDiscount: z.number().default(0), // KDV hariç, teklif indirimi düşülmüş
+  vatBeforeDiscount: z.number().optional(), // Sepet indiriminden önceki KDV
+  totalBeforeDiscount: z.number().optional(), // Sepet indiriminden önceki KDV dahil toplam
+  cartDiscountAmount: z.number().optional(), // Sepet indirimi: KDV dahil toplamdan düşülen tutar
   // Fonksiyon olmalı: değer verilirse sunucunun açıldığı an tüm yeni tekliflere yazılır
   createdAt: timestampSchema.default(() => Timestamp.now()),
   updatedAt: timestampSchema.optional(),
