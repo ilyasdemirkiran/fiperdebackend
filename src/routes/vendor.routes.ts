@@ -6,6 +6,7 @@ import {authMiddleware, requireCompany} from "@/middleware/auth";
 import { z } from "zod";
 import { phoneNumberSchema } from "@/types/phone_number";
 import {fileResponseHeaders} from "@/utils/file-response";
+import { createProductSchema } from "@/routes/product.routes";
 
 export const vendorRoutes = new Hono<Env>();
 
@@ -51,6 +52,13 @@ const createVendorSchema = z.object({
 });
 
 const updateVendorSchema = createVendorSchema.partial();
+
+// Toplu girişte tedarikçi adresten/istekten belli: satırdaki vendorId kabul edilmez
+const bulkProductsSchema = z.array(createProductSchema.omit({ vendorId: true })).max(2000, "En fazla 2000 ürün");
+
+const createVendorWithProductsSchema = createVendorSchema.extend({ products: bulkProductsSchema.default([]) });
+
+const bulkCreateProductsSchema = z.object({ products: bulkProductsSchema.min(1, "En az 1 ürün gerekli") });
 
 // GET /api/vendors - List all vendors in user's company database
 vendorRoutes.get("/", async (c) => {
@@ -107,6 +115,27 @@ vendorRoutes.post("/", async (c) => {
   const vendor = await getService().createVendor(user.companyId!, input);
 
   return c.json(successResponse(vendor), 201);
+});
+
+// POST /api/vendors/with-products - Create vendor together with its products
+vendorRoutes.post("/with-products", async (c) => {
+  const user = c.get("user");
+  const { products, ...vendorInput } = createVendorWithProductsSchema.parse(await c.req.json());
+
+  const result = await getService().createVendorWithProducts(user.companyId!, vendorInput, products);
+
+  return c.json(successResponse(result), 201);
+});
+
+// POST /api/vendors/:id/products/bulk - Add many products to an existing vendor
+vendorRoutes.post("/:id/products/bulk", async (c) => {
+  const user = c.get("user");
+  const id = c.req.param("id");
+  const { products } = bulkCreateProductsSchema.parse(await c.req.json());
+
+  const productCount = await getService().addProducts(user.companyId!, id, products);
+
+  return c.json(successResponse({ productCount }), 201);
 });
 
 // PUT /api/vendors/:id - Update vendor in company database

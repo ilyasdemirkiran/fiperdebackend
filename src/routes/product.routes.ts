@@ -24,7 +24,7 @@ function getService(): ProductService {
 productRoutes.use("*", authMiddleware, requireCompany);
 
 // Input schemas
-const createProductSchema = z.object({
+export const createProductSchema = z.object({
   name: z.string().min(2, "En az 2 karakter gereklidir.").max(100),
   code: z.string().min(2, "En az 2 karakter gereklidir.").max(100),
   price: z.coerce.number().positive("Pozitif bir fiyat girilmelidir"),

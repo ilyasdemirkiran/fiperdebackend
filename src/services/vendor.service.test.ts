@@ -37,6 +37,7 @@ describe("VendorService Unit Tests", () => {
 
     mockProductRepo = {
       deleteByVendorId: mock(),
+      bulkCreate: mock(),
     };
 
     mockDocRepo = {
@@ -58,6 +59,44 @@ describe("VendorService Unit Tests", () => {
       mockDocRepo as VendorDocumentRepository,
       mockPriceRateRepo as VendorPriceRateRepository
     );
+  });
+
+  describe("bulk products", () => {
+    const products = [
+      { name: "Kadife", code: "KD-01", price: 100, currency: "TRY" as const },
+      { name: "Tül", code: "TL-01", price: 20, currency: "USD" as const },
+    ];
+    const created = { _id: new ObjectId(vendorId), name: "Mavi Kumaş" };
+
+    it("creates the vendor and its products", async () => {
+      (mockVendorRepo.create as any).mockResolvedValue(created);
+      (mockProductRepo.bulkCreate as any).mockImplementation(async (p: any[]) => p);
+
+      const result = await vendorService.createVendorWithProducts(companyId, { name: "Mavi Kumaş" }, products);
+
+      expect(result.productCount).toBe(2);
+      const [rows, id, company] = (mockProductRepo.bulkCreate as any).mock.calls[0];
+      expect(rows[0]).toMatchObject({ ...products[0], vendorName: "Mavi Kumaş" });
+      expect([id, company]).toEqual([vendorId, companyId]);
+    });
+
+    it("removes the vendor when its products cannot be saved", async () => {
+      (mockVendorRepo.create as any).mockResolvedValue(created);
+      (mockProductRepo.bulkCreate as any).mockRejectedValue(new Error("write failed"));
+
+      await expect(
+        vendorService.createVendorWithProducts(companyId, { name: "Mavi Kumaş" }, products)
+      ).rejects.toThrow("write failed");
+      expect(mockProductRepo.deleteByVendorId).toHaveBeenCalledWith(vendorId, companyId);
+      expect(mockVendorRepo.delete).toHaveBeenCalledWith(vendorId, companyId);
+    });
+
+    it("does not add products to an unknown vendor", async () => {
+      (mockVendorRepo.findById as any).mockResolvedValue(null);
+
+      await expect(vendorService.addProducts(companyId, vendorId, products)).rejects.toThrow(AppError);
+      expect(mockProductRepo.bulkCreate).not.toHaveBeenCalled();
+    });
   });
 
   describe("createVendor & getVendor", () => {

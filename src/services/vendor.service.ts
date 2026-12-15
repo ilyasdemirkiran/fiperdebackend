@@ -3,6 +3,7 @@ import { ProductRepository } from "@/repositories/product.repository";
 import { VendorDocumentRepository } from "@/repositories/vendor-document.repository";
 import { VendorPriceRateRepository } from "@/repositories/vendor-price-rate.repository";
 import type { Vendor } from "@/types/vendor/vendor";
+import type { Product } from "@/types/vendor/product/product";
 import type { VendorDocument, VendorDocumentMetadata } from "@/types/vendor/vendor_document";
 import { ALLOWED_DOCUMENT_MIME_TYPES } from "@/types/vendor/vendor_document";
 import type { VendorPriceRate } from "@/types/vendor/vendor_price_rate";
@@ -12,6 +13,8 @@ import type { UserRole } from "@/types/user/fi_user";
 import { isAdmin } from "@/types/user/fi_user";
 import { Timestamp } from "firebase-admin/firestore";
 import { Binary, ObjectId } from "mongodb";
+
+export type BulkProductInput = Pick<Product, "name" | "code" | "price" | "currency" | "description">;
 
 export class VendorService {
   private repository: VendorRepository;
@@ -57,6 +60,52 @@ export class VendorService {
     };
 
     return await this.repository.create(vendor, companyId);
+  }
+
+  /**
+   * Tedarikçiyi ürünleriyle birlikte oluşturur. Ürünler yazılamazsa tedarikçi de geri alınır:
+   * kullanıcı aynı tabloyu yeniden kaydedince ikinci bir tedarikçi oluşmaz.
+   */
+  async createVendorWithProducts(
+    companyId: string,
+    data: Parameters<VendorService["createVendor"]>[1],
+    products: BulkProductInput[]
+  ): Promise<{ vendor: Vendor; productCount: number }> {
+    const vendor = await this.createVendor(companyId, data);
+    const vendorId = String(vendor._id);
+    try {
+      const productCount = await this.insertProducts(companyId, vendorId, vendor.name, products);
+      return { vendor, productCount };
+    } catch (error) {
+      try {
+        await this.productRepository.deleteByVendorId(vendorId, companyId);
+        await this.repository.delete(vendorId, companyId);
+      } catch (rollbackError) {
+        logger.error("Failed to roll back vendor after bulk product error", rollbackError);
+      }
+      throw error;
+    }
+  }
+
+  /** Kayıtlı tedarikçiye toplu ürün ekler; eklenen ürün sayısını döner */
+  async addProducts(companyId: string, vendorId: string, products: BulkProductInput[]): Promise<number> {
+    const vendor = await this.getVendor(companyId, vendorId);
+    return await this.insertProducts(companyId, vendorId, vendor.name, products);
+  }
+
+  private async insertProducts(
+    companyId: string,
+    vendorId: string,
+    vendorName: string,
+    products: BulkProductInput[]
+  ): Promise<number> {
+    const now = Timestamp.now();
+    const created = await this.productRepository.bulkCreate(
+      products.map((p) => ({ ...p, vendorName, createdAt: now }) as Omit<Product, "_id">),
+      vendorId,
+      companyId
+    );
+    return created.length;
   }
 
   /**
