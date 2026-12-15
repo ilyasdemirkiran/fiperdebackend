@@ -5,7 +5,7 @@ import type {Vendor} from "@/types/vendor/vendor";
 import type {Product} from "@/types/vendor/product/product";
 import {logger} from "@/utils/logger";
 import {AppError} from "@/middleware/error-handler";
-import {getCompaniesCollection, getProductsCollection, getUsersCollection, getVendorsCollection} from "@/repositories/collections/core.collections";
+import {getCompaniesCollection, getProductsCollection, getUserCredentialsCollection, getUsersCollection, getVendorsCollection} from "@/repositories/collections/core.collections";
 import {getCustomersCollection, getCustomerImagesCollection, getSalesCollection, getCustomerNotesCollection, getPageVisitsCollection, getApiRequestLogsCollection} from "@/repositories/collections/customer.collections";
 import {getQuotesCollection} from "@/repositories/collections/quote.collections";
 import {getDaySchedulesCollection} from "@/repositories/collections/schedule.collections";
@@ -34,6 +34,28 @@ export class ManagementRepository {
       return await this.getCompaniesCollection().find({}).toArray();
     } catch (error) {
       logger.error("Failed to fetch all companies", error);
+      throw error;
+    }
+  }
+
+  async findAllUsers(): Promise<FIUser[]> {
+    try {
+      return await this.getUsersCollection().find({}).toArray();
+    } catch (error) {
+      logger.error("Failed to fetch all users", error);
+      throw error;
+    }
+  }
+
+  /** Şifresi belirlenmiş kullanıcıların kimlikleri (hash asla okunmaz) */
+  async findUserIdsWithPassword(): Promise<Set<string>> {
+    try {
+      const credentials = await getUserCredentialsCollection()
+        .find({passwordHash: {$type: "string"}}, {projection: {_id: 1}})
+        .toArray();
+      return new Set(credentials.map((c) => String(c._id)));
+    } catch (error) {
+      logger.error("Failed to fetch users with password", error);
       throw error;
     }
   }

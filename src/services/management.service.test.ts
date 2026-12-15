@@ -147,6 +147,20 @@ describe("ManagementService", () => {
       expect(list[0]!.notesCount).toBe(3);
     });
 
+    it("lists all users with company name and password state, including company-less users", async () => {
+      (mockManagementRepo.findAllCompanies as any).mockResolvedValue([{ _id: new ObjectId(companyId), name: "Perde A" }]);
+      mockManagementRepo.findAllUsers = mock(async () => [
+        { _id: "u1", name: "Ali", surname: "Kaya", phoneNumber: "+905550000001", role: "admin", companyId },
+        { _id: "u2", name: "Can", surname: "Ak", phoneNumber: "+905550000002", role: "user" },
+      ] as any);
+      mockManagementRepo.findUserIdsWithPassword = mock(async () => new Set(["u1"]));
+
+      const users = await service.listUsers();
+      expect(users).toHaveLength(2);
+      expect(users[0]).toMatchObject({ _id: "u1", companyName: "Perde A", hasPassword: true });
+      expect(users[1]).toMatchObject({ _id: "u2", phoneNumber: "+905550000002", companyName: null, hasPassword: false });
+    });
+
     it("should promote and demote admin roles", async () => {
       await service.promoteToAdmin(companyId, userId);
       expect(mockManagementRepo.updateUserRole).toHaveBeenCalledWith(userId, "admin");

@@ -118,6 +118,12 @@ managementRoutes.post("/companies/:id/demote/:userId", async (c) => {
   return c.json(successResponse({message: "User demoted from admin"}));
 });
 
+// GET /management/users - List all users, including those without a company (sudo only)
+managementRoutes.get("/users", async (c) => {
+  const users = await getManagementService().listUsers();
+  return c.json(successResponse(toResponseArray(users)));
+});
+
 const setUserCompanySchema = z.object({
   companyId: z.string().min(1),
 });

@@ -22,6 +22,12 @@ export type CompanyWithUsers = Company & {
   notesCount?: number;
 };
 
+/** Yönetim paneli "Kullanıcılar" listesi satırı; firmasız kullanıcıda companyName null */
+export type ManagementUser = Pick<FIUser, "_id" | "name" | "surname" | "phoneNumber" | "role" | "companyId" | "createdAt"> & {
+  companyName: string | null;
+  hasPassword: boolean;
+};
+
 // Daily activity for a company on a given date
 export interface CompanyDailyActivity {
   date: string; // YYYY-MM-DD

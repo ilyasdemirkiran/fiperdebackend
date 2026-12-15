@@ -10,7 +10,7 @@ import {
   updateCompanyNoteSchema,
   type CompanyNoteDb,
 } from "@/types/company/company_note";
-import type { CompanyActivityCounts, CompanyWithUsers, VendorWithProducts, CompanyDetail, VendorSyncResult } from "@/types/management/management";
+import type { CompanyActivityCounts, CompanyWithUsers, VendorWithProducts, CompanyDetail, ManagementUser, VendorSyncResult } from "@/types/management/management";
 import type { Company } from "@/types/company/company";
 import type { Vendor } from "@/types/vendor/vendor";
 import type { Product } from "@/types/vendor/product/product";
@@ -86,6 +86,28 @@ export class ManagementService {
     );
 
     return companiesWithUsers;
+  }
+
+  /** Firması olmayanlar dahil tüm kullanıcılar; şifre kodu üretmek için telefon ve şifre durumuyla. */
+  async listUsers(): Promise<ManagementUser[]> {
+    const [users, companies, withPassword] = await Promise.all([
+      this.repository.findAllUsers(),
+      this.repository.findAllCompanies(),
+      this.repository.findUserIdsWithPassword(),
+    ]);
+    const companyNames = new Map(companies.map((c) => [c._id!.toString(), c.name]));
+
+    return users.map((user) => ({
+      _id: user._id,
+      name: user.name,
+      surname: user.surname,
+      phoneNumber: user.phoneNumber,
+      role: user.role,
+      companyId: user.companyId,
+      createdAt: user.createdAt,
+      companyName: (user.companyId && companyNames.get(user.companyId)) || null,
+      hasPassword: withPassword.has(String(user._id)),
+    }));
   }
 
   /**
