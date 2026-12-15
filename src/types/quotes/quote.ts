@@ -16,13 +16,15 @@ export type QuoteItemDiscountType = z.infer<typeof quoteItemDiscountTypeSchema>;
 
 /**
  * Ölçüyle fiyatlanan satır. Ölçüler cm, `count` aynı ölçüden kaç tane olduğu.
- * m2: en × boy · pleat: en × pile (metre). Alan yoksa satır adetle fiyatlanır.
+ * m2: en × boy · pleat: en × pile sıklığı + dikiş payı (metre). Alan yoksa satır adetle fiyatlanır.
  */
 const measureLengthSchema = z.number().positive().max(10_000, "Ölçü en fazla 10.000 cm olabilir");
+/** Dikiş payı, cm: pileli ene bir kez eklenir */
+const measureSeamSchema = z.number().min(0).max(1_000, "Dikiş payı en fazla 1.000 cm olabilir");
 const measureCountSchema = z.number().int().positive().max(MAX_ITEM_QUANTITY, maxQuantityMessage);
 export const quoteItemMeasureSchema = z.discriminatedUnion("unit", [
   z.object({ unit: z.literal("m2"), width: measureLengthSchema, height: measureLengthSchema, count: measureCountSchema }),
-  z.object({ unit: z.literal("pleat"), width: measureLengthSchema, pleat: z.number().min(1).max(10), count: measureCountSchema }),
+  z.object({ unit: z.literal("pleat"), width: measureLengthSchema, pleat: z.number().min(1).max(10), seam: measureSeamSchema.optional(), count: measureCountSchema }),
 ]);
 export type QuoteItemMeasure = z.infer<typeof quoteItemMeasureSchema>;
 
