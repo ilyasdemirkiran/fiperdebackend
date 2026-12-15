@@ -768,6 +768,28 @@ describe("QuoteService Unit Tests", () => {
       expect(item.totalPrice).toBe(1300);
     });
 
+    it("adds a custom item with its measure and ignores the sent quantity", async () => {
+      setup();
+      const quote = await quoteService.addCustomItemToRoom(companyId, quoteId, "room-1", {
+        name: "Tül", quantity: 99, unitPrice: 300, currency: "TRY",
+        measure: { unit: "pleat", width: 247.5, pleat: 2.35, count: 2 },
+      });
+      const item = quote.rooms[0]!.items.at(-1)!;
+      expect(item.measure).toEqual({ unit: "pleat", width: 247.5, pleat: 2.35, count: 2 });
+      expect(item.quantity).toBe(11.6325);
+      expect(item.totalPrice).toBeCloseTo(3489.75, 6);
+    });
+
+    it("adds a custom item without a measure by its quantity", async () => {
+      setup();
+      const quote = await quoteService.addCustomItemToRoom(companyId, quoteId, "room-1", {
+        name: "Korniş", quantity: 3, unitPrice: 100, currency: "TRY",
+      });
+      const item = quote.rooms[0]!.items.at(-1)!;
+      expect(item.quantity).toBe(3);
+      expect("measure" in item).toBe(false);
+    });
+
     it("rejects a measure whose computed quantity is above the limit", async () => {
       setup();
       await expect(update({ measure: { unit: "m2", width: 10_000, height: 10_000, count: 11 } })).rejects.toThrow(AppError);

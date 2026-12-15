@@ -255,6 +255,15 @@ export class QuoteService {
     return await this.recalculateQuoteTotal(companyId, id);
   }
 
+  /** Ölçüden m² / metre; sınır dışıysa 400 */
+  private quantityOf(measure: QuoteItemMeasure): number {
+    const quantity = measureQuantity(measure);
+    if (quantity <= 0 || quantity > MAX_ITEM_QUANTITY) {
+      throw new AppError(400, "Ölçüden hesaplanan miktar geçersiz", "INVALID_MEASURE");
+    }
+    return quantity;
+  }
+
   async addCustomItemToRoom(
     companyId: string,
     id: string,
@@ -274,9 +283,10 @@ export class QuoteService {
       throw new AppError(400, `Conversion rate for ${input.currency} is not defined in this quote.`, "CONVERSION_MISSING");
     }
 
+    const quantity = input.measure ? this.quantityOf(input.measure) : input.quantity;
     const convertedUnitPrice = input.unitPrice * conversionRate;
     const { discountAmount, totalPrice, vatAmount, totalPriceWithVat } = this.calculateItemTotals(
-      input.quantity,
+      quantity,
       convertedUnitPrice,
       input.discountType,
       input.discountValue,
@@ -289,7 +299,8 @@ export class QuoteService {
       name: input.name,
       publicName: "",
       description: input.description,
-      quantity: input.quantity,
+      quantity,
+      ...(input.measure && { measure: input.measure }),
       unitPrice: input.unitPrice,
       originalCurrency: input.currency,
       convertedUnitPrice,
@@ -402,12 +413,8 @@ export class QuoteService {
     }
 
     if (updates.measure) {
-      const quantity = measureQuantity(updates.measure);
-      if (quantity <= 0 || quantity > MAX_ITEM_QUANTITY) {
-        throw new AppError(400, "Ölçüden hesaplanan miktar geçersiz", "INVALID_MEASURE");
-      }
+      item.quantity = this.quantityOf(updates.measure);
       item.measure = updates.measure;
-      item.quantity = quantity;
     } else if (updates.measure === null || updates.quantity !== undefined) {
       // Adede dönüş. Ölçüyü bilmeyen eski uygulama yalnızca miktar gönderir: ölçü de geçersiz kalır
       item.quantity = updates.quantity ?? item.measure?.count ?? item.quantity;
