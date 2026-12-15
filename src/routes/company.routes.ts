@@ -1,5 +1,6 @@
 import {Hono} from "hono";
 import {CompanyService} from "@/services/company.service";
+import {DemoDataService} from "@/services/demo-data.service";
 import {authMiddleware} from "@/middleware/auth";
 import {successResponse} from "@/utils/response";
 import {z} from "zod";
@@ -9,6 +10,7 @@ import { fileResponseHeaders } from "@/utils/file-response";
 
 export const companyRoutes = new Hono<Env>();
 const companyService = new CompanyService();
+const demoDataService = new DemoDataService();
 
 // GET /companies/:id/logo/:type - Get company logo binary (public, must be registered BEFORE authMiddleware)
 companyRoutes.get("/:id/logo/:type", async (c) => {
@@ -113,6 +115,16 @@ companyRoutes.get("/my-company", async (c) => {
   const user = c.get("user");
   const company = await companyService.getMyCompany(user._id!);
   return c.json(successResponse(company));
+});
+
+// GET /companies/demo-data - Counts of the sample records copied at signup (admin only)
+companyRoutes.get("/demo-data", async (c) => {
+  return c.json(successResponse(await demoDataService.getSummary(c.get("user"))));
+});
+
+// DELETE /companies/demo-data - Permanently delete the sample records copied at signup (admin only)
+companyRoutes.delete("/demo-data", async (c) => {
+  return c.json(successResponse(await demoDataService.deleteDemoData(c.get("user"))));
 });
 
 const updateCompanyNameSchema = z.object({

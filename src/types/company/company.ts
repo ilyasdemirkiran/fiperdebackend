@@ -16,6 +16,8 @@ export const companySchema = z.object({
   catalogVersion: z.number().optional(),
   /** İç/test hesabı: yönetim paneli istatistiklerine katılmaz */
   excludedFromStatistics: z.boolean().optional(),
+  /** Kayıtta kopyalanan örnek kayıtlar firma tarafından silindi (bir kez yapılır) */
+  demoDataDeletedAt: timestampSchema.optional(),
 });
 
 export type Company = z.infer<typeof companySchema>;
