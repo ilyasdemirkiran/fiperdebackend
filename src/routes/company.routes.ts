@@ -5,6 +5,7 @@ import {authMiddleware} from "@/middleware/auth";
 import {successResponse} from "@/utils/response";
 import {z} from "zod";
 import {phoneNumberSchema} from "@/types/phone_number";
+import {vatRateSchema} from "@/types/vat_rate";
 import {type Env} from "@/types/hono";
 import { fileResponseHeaders } from "@/utils/file-response";
 
@@ -137,6 +138,19 @@ companyRoutes.put("/name", async (c) => {
   const body = await c.req.json();
   const {name} = updateCompanyNameSchema.parse(body);
   const company = await companyService.updateCompanyName(user._id!, name);
+  return c.json(successResponse(company));
+});
+
+const updateDefaultVatSchema = z.object({
+  /** null: varsayılan KDV kaldırılır */
+  vatRate: vatRateSchema.nullable(),
+});
+
+// PUT /companies/default-vat - Firmanın varsayılan KDV'si (admin only)
+companyRoutes.put("/default-vat", async (c) => {
+  const user = c.get("user");
+  const {vatRate} = updateDefaultVatSchema.parse(await c.req.json());
+  const company = await companyService.updateDefaultVatRate(user._id!, vatRate);
   return c.json(successResponse(company));
 });
 

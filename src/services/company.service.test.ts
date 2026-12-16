@@ -526,6 +526,25 @@ describe("CompanyService Unit Tests", () => {
     });
   });
 
+  describe("updateDefaultVatRate", () => {
+    it("sets the default VAT for an admin and clears it with null", async () => {
+      (mockUserRepo.findById as any).mockResolvedValue({ _id: "admin-id", companyId: "comp-1", role: "admin" });
+      (mockCompanyRepo.update as any).mockResolvedValue({ _id: new ObjectId(), name: "Firma" });
+
+      await companyService.updateDefaultVatRate("admin-id", 0);
+      expect(mockCompanyRepo.update).toHaveBeenLastCalledWith("comp-1", { defaultVatRate: 0 }, []);
+
+      await companyService.updateDefaultVatRate("admin-id", null);
+      expect(mockCompanyRepo.update).toHaveBeenLastCalledWith("comp-1", {}, ["defaultVatRate"]);
+    });
+
+    it("refuses a user who is not an admin", async () => {
+      (mockUserRepo.findById as any).mockResolvedValue({ _id: "user-id", companyId: "comp-1", role: "user" });
+      await expect(companyService.updateDefaultVatRate("user-id", 20)).rejects.toThrow(AppError);
+      expect(mockCompanyRepo.update).not.toHaveBeenCalled();
+    });
+  });
+
   describe("leaveCompany", () => {
     it("should throw AppError(400) if user is the company owner", async () => {
       (mockUserRepo.findById as any).mockResolvedValue({

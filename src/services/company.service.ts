@@ -358,6 +358,32 @@ export class CompanyService {
     logger.info("Invite deleted", { inviteId, requesterId });
   }
 
+  /** Firmanın varsayılan KDV'si (yalnızca yönetici); null kaldırır */
+  async updateDefaultVatRate(userId: string, vatRate: number | null): Promise<Company> {
+    const user = await this.userRepo.findById(userId);
+    if (!user) {
+      throw new AppError(404, "User not found");
+    }
+    if (!user.companyId) {
+      throw new AppError(400, "User is not in a company");
+    }
+    if (!isAdmin(user.role)) {
+      throw new AppError(403, "Only admins can update the default VAT rate");
+    }
+
+    const updated = await this.companyRepo.update(
+      user.companyId,
+      vatRate === null ? {} : { defaultVatRate: vatRate },
+      vatRate === null ? ["defaultVatRate"] : []
+    );
+    if (!updated) {
+      throw new AppError(404, "Company not found");
+    }
+
+    logger.info("Company default VAT updated", { companyId: user.companyId, vatRate, userId });
+    return updated;
+  }
+
   async updateCompanyName(userId: string, name: string): Promise<Company> {
     const user = await this.userRepo.findById(userId);
     if (!user) {

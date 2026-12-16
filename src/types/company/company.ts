@@ -16,6 +16,8 @@ export const companySchema = z.object({
   catalogVersion: z.number().optional(),
   /** İç/test hesabı: yönetim paneli istatistiklerine katılmaz */
   excludedFromStatistics: z.boolean().optional(),
+  /** Firmanın varsayılan KDV'si (%): teklife eklenen ürünün ve tedarikçisinin KDV'si yoksa, manuel üründe KDV seçilmediyse */
+  defaultVatRate: z.number().min(0).max(100).optional(),
   /** Kayıtta kopyalanan örnek kayıtlar firma tarafından silindi (bir kez yapılır) */
   demoDataDeletedAt: timestampSchema.optional(),
 });

@@ -1,6 +1,7 @@
 import { QuoteRepository } from "@/repositories/quote.repository";
 import { ProductRepository } from "@/repositories/product.repository";
 import { VendorRepository } from "@/repositories/vendor.repository";
+import { CompanyRepository } from "@/repositories/company.repository";
 import { CustomerService } from "@/services/customer.service";
 import {
   type Quote,
@@ -35,6 +36,7 @@ export class QuoteService {
   private quoteItemLabelRepository: QuoteItemLabelRepository;
   private categoryService: Pick<ProductCategoryService, "list">;
   private vendorRepository: Pick<VendorRepository, "findById">;
+  private companyRepository: Pick<CompanyRepository, "findById">;
 
   constructor(
     repository?: QuoteRepository,
@@ -42,7 +44,8 @@ export class QuoteService {
     customerService?: CustomerService,
     quoteItemLabelRepository?: QuoteItemLabelRepository,
     categoryService?: Pick<ProductCategoryService, "list">,
-    vendorRepository?: Pick<VendorRepository, "findById">
+    vendorRepository?: Pick<VendorRepository, "findById">,
+    companyRepository?: Pick<CompanyRepository, "findById">
   ) {
     this.repository = repository ?? new QuoteRepository();
     this.productRepository = productRepository ?? new ProductRepository();
@@ -50,6 +53,12 @@ export class QuoteService {
     this.quoteItemLabelRepository = quoteItemLabelRepository ?? new QuoteItemLabelRepository();
     this.categoryService = categoryService ?? new ProductCategoryService();
     this.vendorRepository = vendorRepository ?? new VendorRepository();
+    this.companyRepository = companyRepository ?? new CompanyRepository();
+  }
+
+  /** Firmanın varsayılan KDV'si; ürün, tedarikçi ya da kullanıcı KDV vermediyse satıra o yazılır */
+  private async companyDefaultVat(companyId: string): Promise<number | undefined> {
+    return (await this.companyRepository.findById(companyId))?.defaultVatRate;
   }
 
   async createQuote(companyId: string, creatorId: string, creatorName: string, currency: Currency, conversions: QuoteConversion): Promise<Quote> {
@@ -225,6 +234,7 @@ export class QuoteService {
       }
       return vat;
     };
+    let companyVat: Promise<number | undefined> | undefined;
 
     for (const input of itemsInput) {
       let product = await this.productRepository.findById(input.productId, companyId);
@@ -247,9 +257,12 @@ export class QuoteService {
 
       const unitPrice = input.customPrice ?? product.salePrice ?? product.price;
       const convertedUnitPrice = unitPrice * conversionRate;
-      // Toplu girilen KDV > ürünün KDV'si > tedarikçinin KDV'si
+      // Toplu girilen KDV > ürünün KDV'si > tedarikçinin KDV'si > firmanın varsayılan KDV'si
       const vatRate =
-        input.vatRate ?? product.vatRate ?? (product.vendorId ? await vendorVatOf(String(product.vendorId)) : undefined);
+        input.vatRate ??
+        product.vatRate ??
+        (product.vendorId ? await vendorVatOf(String(product.vendorId)) : undefined) ??
+        (await (companyVat ??= this.companyDefaultVat(companyId)));
       const { discountAmount, totalPrice, vatAmount, totalPriceWithVat } = this.calculateItemTotals(
         input.quantity,
         convertedUnitPrice,
@@ -344,13 +357,15 @@ export class QuoteService {
     const minSize = this.minSizeOf(category);
     const quantity = input.measure ? this.quantityOf(input.measure, minSize) : input.quantity;
     const convertedUnitPrice = input.unitPrice * conversionRate;
+    // KDV seçilmediyse (hızlı teklif, ilk teklif, boş bırakılan alan) firmanın varsayılan KDV'si
+    const vatRate = input.vatRate ?? (await this.companyDefaultVat(companyId));
     const { discountAmount, totalPrice, vatAmount, totalPriceWithVat } = this.calculateItemTotals(
       quantity,
       convertedUnitPrice,
       input.discountType,
       input.discountValue,
       conversionRate,
-      input.vatRate
+      vatRate
     );
 
     const newItem: QuoteItem = {
@@ -368,7 +383,7 @@ export class QuoteService {
       discountType: input.discountType,
       discountValue: input.discountValue,
       discountAmount,
-      vatRate: input.vatRate,
+      vatRate,
       vatAmount,
       totalPriceWithVat,
       totalPrice,

@@ -125,11 +125,11 @@ export class CompanyRepository {
     }
   }
 
-  async update(companyId: string, updates: Partial<Company>): Promise<Company | null> {
+  async update(companyId: string, updates: Partial<Company>, unset: (keyof Company)[] = []): Promise<Company | null> {
     try {
       const result = await this.getCollection().findOneAndUpdate(
         {_id: new ObjectId(companyId)} as any,
-        {$set: updates},
+        {$set: updates, ...(unset.length > 0 && {$unset: Object.fromEntries(unset.map((field) => [field, ""]))})},
         {returnDocument: "after"}
       );
       return result as Company | null;

@@ -21,6 +21,7 @@ describe("QuoteService Unit Tests", () => {
   const quoteId = "quote-1";
   let listCategories: ReturnType<typeof mock>;
   let findVendor: ReturnType<typeof mock>;
+  let findCompany: ReturnType<typeof mock>;
 
   beforeEach(() => {
     spyOn(logger, "info").mockImplementation(() => {});
@@ -60,13 +61,15 @@ describe("QuoteService Unit Tests", () => {
       { id: "jaluzi", name: "Jaluzi", system: true, unit: "m2", minArea: 1, hidden: false },
     ]);
     findVendor = mock(async () => null);
+    findCompany = mock(async () => ({ _id: companyId, name: "Firma" }));
     quoteService = new QuoteService(
       mockQuoteRepo as QuoteRepository,
       mockProductRepo as ProductRepository,
       mockCustomerService as CustomerService,
       mockLabelRepo as QuoteItemLabelRepository,
       { list: listCategories },
-      { findById: findVendor as any }
+      { findById: findVendor as any },
+      { findById: findCompany as any }
     );
   });
 
@@ -104,6 +107,19 @@ describe("QuoteService Unit Tests", () => {
       expect(noVendorVat.vatRate).toBeUndefined();
       expect(standalone.vatRate).toBeUndefined();
       expect(findVendor).toHaveBeenCalledTimes(2);
+    });
+
+    it("falls back to the company's default VAT last, reading the company once", async () => {
+      findCompany.mockImplementation(async () => ({ _id: companyId, name: "Firma", defaultVatRate: 10 }));
+      const [zero, fromVendor, noVendorVat, standalone] = await addAll(
+        ["zero", "fromVendor", "noVendorVat", "standalone"].map((productId) => ({ productId }))
+      );
+      // Ürünün %0'ı ve tedarikçinin %20'si varsayılanın önündedir
+      expect(zero!.vatRate).toBe(0);
+      expect(fromVendor!.vatRate).toBe(20);
+      expect(noVendorVat).toMatchObject({ vatRate: 10, vatAmount: 10 });
+      expect(standalone!.vatRate).toBe(10);
+      expect(findCompany).toHaveBeenCalledTimes(1);
     });
 
     it("lets the VAT typed for the whole selection win and skips the vendor lookup", async () => {
@@ -960,6 +976,29 @@ describe("QuoteService Unit Tests", () => {
     it("rejects a measure whose computed quantity is above the limit", async () => {
       setup();
       await expect(update({ measure: { unit: "m2", width: 10_000, height: 10_000, count: 11 } })).rejects.toThrow(AppError);
+    });
+  });
+
+  describe("addCustomItemToRoom with the company's default VAT", () => {
+    const quote = () => ({
+      _id: quoteId, status: "draft", currency: "TRY", conversions: { TRY: 1, USD: 35, EUR: 38 }, rooms: [{ id: "room-1", name: "Salon", items: [] }], discountPercent: 0,
+    });
+    const add = async (vatRate?: number) => {
+      (mockQuoteRepo.findById as any).mockResolvedValue(quote());
+      (mockQuoteRepo.update as any).mockImplementation((_c: string, _i: string, u: any) => Promise.resolve({ ...quote(), ...u }));
+      const result = await quoteService.addCustomItemToRoom(companyId, quoteId, "room-1", { name: "Kumaş", quantity: 1, unitPrice: 100, currency: "TRY", vatRate });
+      return result.rooms[0]!.items[0]!;
+    };
+
+    it("uses the default when no VAT is chosen, and the chosen one (0% too) otherwise", async () => {
+      findCompany.mockImplementation(async () => ({ _id: companyId, name: "Firma", defaultVatRate: 20 }));
+      expect(await add()).toMatchObject({ vatRate: 20, vatAmount: 20 });
+      expect(await add(0)).toMatchObject({ vatRate: 0, vatAmount: 0 });
+      expect(await add(10)).toMatchObject({ vatRate: 10, vatAmount: 10 });
+    });
+
+    it("leaves the item without VAT when the company has no default", async () => {
+      expect((await add()).vatRate).toBeUndefined();
     });
   });
 
