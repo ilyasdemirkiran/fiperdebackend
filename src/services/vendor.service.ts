@@ -47,7 +47,7 @@ export class VendorService {
    */
   async createVendor(
     companyId: string,
-    data: Pick<Vendor, "name" | "phone" | "city" | "district" | "address" | "description">
+    data: Pick<Vendor, "name" | "phone" | "city" | "district" | "address" | "description"> & { vatRate?: number | null }
   ): Promise<Vendor> {
     const vendor: Omit<Vendor, "_id"> = {
       name: data.name,
@@ -56,6 +56,7 @@ export class VendorService {
       district: data.district,
       address: data.address,
       description: data.description,
+      ...(data.vatRate != null && { vatRate: data.vatRate }),
       createdAt: Timestamp.now(),
     };
 
@@ -134,7 +135,10 @@ export class VendorService {
   async updateVendor(
     companyId: string,
     id: string,
-    updates: Partial<Pick<Vendor, "name" | "phone" | "city" | "district" | "address" | "description">>
+    { vatRate, ...updates }: Partial<Pick<Vendor, "name" | "phone" | "city" | "district" | "address" | "description">> & {
+      /** null: kaldır; alan yoksa değişmez (KDV'yi bilmeyen eski uygulama silmesin) */
+      vatRate?: number | null;
+    }
   ): Promise<Vendor> {
     const exists = await this.repository.exists(id, companyId);
     if (!exists) {
@@ -148,6 +152,8 @@ export class VendorService {
       if (value === undefined) unset.push(field);
       else (set as Record<string, unknown>)[field] = value;
     }
+    if (vatRate === null) unset.push("vatRate");
+    else if (vatRate !== undefined) set.vatRate = vatRate;
 
     const updated = await this.repository.setFields(id, set, unset, companyId);
 

@@ -144,6 +144,20 @@ describe("VendorService Unit Tests", () => {
       );
     });
 
+    it("sets or clears the VAT, and keeps it when an older app does not send it", async () => {
+      (mockVendorRepo.exists as any).mockResolvedValue(true);
+      (mockVendorRepo.setFields as any).mockResolvedValue({ _id: vendorId, name: "Somfy" });
+
+      await vendorService.updateVendor(companyId, vendorId, { name: "Somfy", vatRate: 0 });
+      expect(mockVendorRepo.setFields).toHaveBeenLastCalledWith(vendorId, { name: "Somfy", vatRate: 0 }, [], companyId);
+
+      await vendorService.updateVendor(companyId, vendorId, { name: "Somfy", vatRate: null });
+      expect(mockVendorRepo.setFields).toHaveBeenLastCalledWith(vendorId, { name: "Somfy" }, ["vatRate"], companyId);
+
+      await vendorService.updateVendor(companyId, vendorId, { name: "Somfy" });
+      expect(mockVendorRepo.setFields).toHaveBeenLastCalledWith(vendorId, { name: "Somfy" }, [], companyId);
+    });
+
     it("throws AppError(404) if the vendor does not exist", async () => {
       (mockVendorRepo.exists as any).mockResolvedValue(false);
       expect(vendorService.updateVendor(companyId, vendorId, { name: "X" })).rejects.toThrow(AppError);

@@ -10,6 +10,10 @@ export const productSchema = z.object({
   code: z.string().min(2, "En az 2 karakter gereklidir.").max(100, "Max 100 karakter"),
   price: z.coerce.number<number>("Fiyat girmeniz gerekiyor.").positive({error: "Positive olmak zorunda"}),
   currency: currencySchema,
+  /** Firmanın elle girdiği satış fiyatı (KDV hariç, `currency` ile). Yoksa satış fiyatı `price` × tedarikçinin fiyat oranıdır. Master senkronu dokunmaz. */
+  salePrice: z.number().positive().optional(),
+  /** Ürünün KDV oranı (%). Yoksa tedarikçinin KDV'si; teklife eklenen satıra kopyalanır. Master senkronu dokunmaz. */
+  vatRate: z.number().min(0).max(100).optional(),
   vendorId: z.custom<ObjectId>().optional(),
   vendor: vendorSchema.optional(),
   vendorName: z.string().optional(),

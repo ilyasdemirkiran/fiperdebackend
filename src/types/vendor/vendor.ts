@@ -18,6 +18,8 @@ export const vendorBaseSchema = z.object({
     .optional(),
   /** Serbest açıklama: ek telefonlar, e-posta, web, ürün grubu, kaynak vb. */
   description: z.string().max(2000, 'Max 2000 karakter').optional(),
+  /** Firma tedarikçisinde: KDV oranı (%) kendi KDV'si olmayan ürünlerine geçer. Master senkronu dokunmaz. */
+  vatRate: z.number().min(0).max(100).optional(),
   createdAt: timestampSchema,
   /** Firma kopyasında: kopyalandığı master (global) tedarikçinin id'si. Master güncellenince bu kopya da güncellenir. */
   sourceVendorId: z.string().optional(),

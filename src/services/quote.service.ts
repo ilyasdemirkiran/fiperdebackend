@@ -1,5 +1,6 @@
 import { QuoteRepository } from "@/repositories/quote.repository";
 import { ProductRepository } from "@/repositories/product.repository";
+import { VendorRepository } from "@/repositories/vendor.repository";
 import { CustomerService } from "@/services/customer.service";
 import {
   type Quote,
@@ -33,19 +34,22 @@ export class QuoteService {
   private customerService: CustomerService;
   private quoteItemLabelRepository: QuoteItemLabelRepository;
   private categoryService: Pick<ProductCategoryService, "list">;
+  private vendorRepository: Pick<VendorRepository, "findById">;
 
   constructor(
     repository?: QuoteRepository,
     productRepository?: ProductRepository,
     customerService?: CustomerService,
     quoteItemLabelRepository?: QuoteItemLabelRepository,
-    categoryService?: Pick<ProductCategoryService, "list">
+    categoryService?: Pick<ProductCategoryService, "list">,
+    vendorRepository?: Pick<VendorRepository, "findById">
   ) {
     this.repository = repository ?? new QuoteRepository();
     this.productRepository = productRepository ?? new ProductRepository();
     this.customerService = customerService ?? new CustomerService();
     this.quoteItemLabelRepository = quoteItemLabelRepository ?? new QuoteItemLabelRepository();
     this.categoryService = categoryService ?? new ProductCategoryService();
+    this.vendorRepository = vendorRepository ?? new VendorRepository();
   }
 
   async createQuote(companyId: string, creatorId: string, creatorName: string, currency: Currency, conversions: QuoteConversion): Promise<Quote> {
@@ -211,6 +215,16 @@ export class QuoteService {
 
     const newItems: QuoteItem[] = [];
     let categories: ProductCategory[] | undefined;
+    // Aynı tedarikçinin ürünleri için tek sorgu
+    const vendorVat = new Map<string, Promise<number | undefined>>();
+    const vendorVatOf = (vendorId: string) => {
+      let vat = vendorVat.get(vendorId);
+      if (!vat) {
+        vat = this.vendorRepository.findById(vendorId, companyId).then((v) => v?.vatRate);
+        vendorVat.set(vendorId, vat);
+      }
+      return vat;
+    };
 
     for (const input of itemsInput) {
       let product = await this.productRepository.findById(input.productId, companyId);
@@ -231,15 +245,18 @@ export class QuoteService {
         throw new AppError(400, `Conversion rate for ${product.currency} is not defined in this quote.`, "CONVERSION_MISSING");
       }
 
-      const unitPrice = input.customPrice ?? product.price;
+      const unitPrice = input.customPrice ?? product.salePrice ?? product.price;
       const convertedUnitPrice = unitPrice * conversionRate;
+      // Toplu girilen KDV > ürünün KDV'si > tedarikçinin KDV'si
+      const vatRate =
+        input.vatRate ?? product.vatRate ?? (product.vendorId ? await vendorVatOf(String(product.vendorId)) : undefined);
       const { discountAmount, totalPrice, vatAmount, totalPriceWithVat } = this.calculateItemTotals(
         input.quantity,
         convertedUnitPrice,
         input.discountType,
         input.discountValue,
         conversionRate,
-        input.vatRate
+        vatRate
       );
 
       newItems.push({
@@ -257,7 +274,7 @@ export class QuoteService {
         discountType: input.discountType,
         discountValue: input.discountValue,
         discountAmount,
-        vatRate: input.vatRate,
+        vatRate,
         vatAmount,
         totalPriceWithVat,
         totalPrice,

@@ -11,14 +11,16 @@ import { ObjectId } from "mongodb";
 
 /**
  * Liste uçlarının (`/products/list/all`, `/products/vendor/:id`) yanıt satırı. Boş açıklama ve fiyat oranı
- * uygulanmayan ürünün `priceWithRate`'i yazılmaz: istemci `priceWithRate ?? price` okur, sonuç aynıdır.
+ * uygulanmayan ürünün `priceWithRate`'i yazılmaz: istemci `salePrice ?? priceWithRate ?? price` okur, sonuç aynıdır.
  */
-export type ProductListItem = Pick<Product, "_id" | "name" | "code" | "price" | "currency" | "vendorId" | "description" | "categoryId"> & {
+export type ProductListItem = Pick<Product, "_id" | "name" | "code" | "price" | "currency" | "salePrice" | "vatRate" | "vendorId" | "description" | "categoryId"> & {
   priceWithRate?: number;
 };
 
 const toListItem = (row: ProductListRow, rateMap: Map<string, number>): ProductListItem => {
   const item: ProductListItem = { _id: row._id, name: row.name, code: row.code, price: row.price, currency: row.currency };
+  if (row.salePrice != null) item.salePrice = row.salePrice;
+  if (row.vatRate != null) item.vatRate = row.vatRate;
   if (row.vendorId) item.vendorId = row.vendorId;
   if (row.description) item.description = row.description;
   if (row.categoryId) item.categoryId = row.categoryId;
@@ -123,6 +125,8 @@ export class ProductService {
       vendorId?: string;
       description?: string;
       categoryId?: string | null;
+      salePrice?: number | null;
+      vatRate?: number | null;
     }
   ): Promise<Product> {
     let vendorName: string | undefined;
@@ -142,6 +146,8 @@ export class ProductService {
       code: data.code,
       price: data.price,
       currency: data.currency,
+      ...(data.salePrice != null && { salePrice: data.salePrice }),
+      ...(data.vatRate != null && { vatRate: data.vatRate }),
       vendorName,
       description: data.description,
       ...(data.categoryId && { categoryId: data.categoryId }),
@@ -183,10 +189,13 @@ export class ProductService {
   async updateProduct(
     companyId: string,
     id: string,
-    { categoryId, ...updates }: Partial<Pick<Product, "name" | "code" | "price" | "currency" | "description">> & {
+    { categoryId, salePrice, vatRate, ...updates }: Partial<Pick<Product, "name" | "code" | "price" | "currency" | "description">> & {
       vendorId?: string | ObjectId;
       /** null / boş: gruptan çıkar; alan yoksa grup değişmez (grubu bilmeyen eski uygulama) */
       categoryId?: string | null;
+      /** null: kaldır (fiyat oranı / tedarikçinin KDV'si geçer); alan yoksa değişmez (bu alanları bilmeyen eski uygulama) */
+      salePrice?: number | null;
+      vatRate?: number | null;
     }
   ): Promise<Product> {
     const exists = await this.repository.exists(id, companyId);
@@ -208,19 +217,20 @@ export class ProductService {
     const updatePayload: any = {
       ...updates,
       ...(categoryId && { categoryId }),
+      ...(salePrice != null && { salePrice }),
+      ...(vatRate != null && { vatRate }),
       updatedAt: Timestamp.now(),
     };
+    const unset: (keyof Product)[] = [];
+    if (categoryId !== undefined && !categoryId) unset.push("categoryId");
+    if (salePrice === null) unset.push("salePrice");
+    if (vatRate === null) unset.push("vatRate");
     if (updates.vendorId) {
       updatePayload.vendorId = new ObjectId(updates.vendorId.toString());
       updatePayload.vendorName = vendorName;
     }
 
-    const updated = await this.repository.update(
-      id,
-      updatePayload,
-      companyId,
-      categoryId !== undefined && !categoryId ? ["categoryId"] : []
-    );
+    const updated = await this.repository.update(id, updatePayload, companyId, unset);
 
     if (!updated) {
       throw new AppError(500, "Failed to update product", "UPDATE_FAILED");

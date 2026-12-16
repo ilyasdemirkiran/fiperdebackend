@@ -20,6 +20,7 @@ describe("QuoteService Unit Tests", () => {
   const companyId = "comp-1";
   const quoteId = "quote-1";
   let listCategories: ReturnType<typeof mock>;
+  let findVendor: ReturnType<typeof mock>;
 
   beforeEach(() => {
     spyOn(logger, "info").mockImplementation(() => {});
@@ -58,13 +59,66 @@ describe("QuoteService Unit Tests", () => {
       { id: "hali", name: "Halı", system: false, unit: "m2", hidden: false },
       { id: "jaluzi", name: "Jaluzi", system: true, unit: "m2", minArea: 1, hidden: false },
     ]);
+    findVendor = mock(async () => null);
     quoteService = new QuoteService(
       mockQuoteRepo as QuoteRepository,
       mockProductRepo as ProductRepository,
       mockCustomerService as CustomerService,
       mockLabelRepo as QuoteItemLabelRepository,
-      { list: listCategories }
+      { list: listCategories },
+      { findById: findVendor as any }
     );
+  });
+
+  describe("VAT and sale price from the product", () => {
+    const vendorA = new ObjectId();
+    const vendorB = new ObjectId();
+    const products: Record<string, object> = {
+      own: { name: "Kendi KDV'si", price: 100, salePrice: 150, vatRate: 10, vendorId: vendorA },
+      zero: { name: "KDV'siz", price: 100, vatRate: 0, vendorId: vendorA },
+      fromVendor: { name: "Tedarikçiden", price: 100, vendorId: vendorA },
+      fromVendor2: { name: "Tedarikçiden 2", price: 200, vendorId: vendorA },
+      noVendorVat: { name: "KDV yok", price: 100, vendorId: vendorB },
+      standalone: { name: "Bağımsız", price: 100 },
+    };
+    const addAll = async (items: { productId: string; customPrice?: number; vatRate?: number }[]) => {
+      (mockQuoteRepo.findById as any).mockResolvedValue({
+        _id: quoteId, status: "draft", currency: "TRY", conversions: { TRY: 1, USD: 35, EUR: 38 }, rooms: [{ id: "r1", name: "Salon", items: [] }], discountPercent: 0,
+      });
+      (mockQuoteRepo.update as any).mockImplementation((_c: string, _i: string, u: any) => Promise.resolve(u));
+      (mockProductRepo.findById as any).mockImplementation(async (id: string) => ({ _id: new ObjectId(), currency: "TRY", ...products[id] }));
+      findVendor.mockImplementation(async (id: string) => (id === String(vendorA) ? { _id: vendorA, name: "A", vatRate: 20 } : { _id: vendorB, name: "B" }));
+      await quoteService.addItemsToRoom(companyId, quoteId, "r1", items.map((i) => ({ quantity: 1, ...i })));
+      return (mockQuoteRepo.update as any).mock.calls[0][2].rooms[0].items as any[];
+    };
+
+    it("takes the product's VAT, else its vendor's, and asks for each vendor once", async () => {
+      const [own, zero, fromVendor, fromVendor2, noVendorVat, standalone] = await addAll(
+        ["own", "zero", "fromVendor", "fromVendor2", "noVendorVat", "standalone"].map((productId) => ({ productId }))
+      );
+      expect(own).toMatchObject({ vatRate: 10, unitPrice: 150, vatAmount: 15 });
+      // %0 ürünün kendi KDV'sidir, tedarikçinin %20'si geçmez
+      expect(zero).toMatchObject({ vatRate: 0, vatAmount: 0 });
+      expect(fromVendor).toMatchObject({ vatRate: 20, vatAmount: 20 });
+      expect(fromVendor2).toMatchObject({ vatRate: 20, vatAmount: 40 });
+      expect(noVendorVat.vatRate).toBeUndefined();
+      expect(standalone.vatRate).toBeUndefined();
+      expect(findVendor).toHaveBeenCalledTimes(2);
+    });
+
+    it("lets the VAT typed for the whole selection win and skips the vendor lookup", async () => {
+      const [own, fromVendor] = await addAll([{ productId: "own", vatRate: 1 }, { productId: "fromVendor", vatRate: 1 }]);
+      expect(own!.vatRate).toBe(1);
+      expect(fromVendor!.vatRate).toBe(1);
+      expect(findVendor).not.toHaveBeenCalled();
+    });
+
+    it("uses the price the app sends, else the sale price, else the purchase price", async () => {
+      const [custom, sale, purchase] = await addAll([{ productId: "own", customPrice: 120 }, { productId: "own" }, { productId: "fromVendor" }]);
+      expect(custom!.unitPrice).toBe(120);
+      expect(sale!.unitPrice).toBe(150);
+      expect(purchase!.unitPrice).toBe(100);
+    });
   });
 
   describe("Unit from the product group", () => {

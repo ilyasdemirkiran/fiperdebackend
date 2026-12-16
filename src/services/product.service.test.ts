@@ -141,6 +141,46 @@ describe("ProductService Unit Tests", () => {
     });
   });
 
+  describe("sale price and VAT", () => {
+    beforeEach(() => {
+      (mockProductRepo.exists as any).mockResolvedValue(true);
+      (mockProductRepo.update as any).mockImplementation(async (_id: string, u: any) => u);
+      (mockProductRepo.create as any).mockImplementation(async (p: any) => p);
+    });
+
+    it("lists the sale price and VAT only on products that have them, a 0% VAT included", async () => {
+      const row = { _id: "1", name: "A", code: "A1", price: 10, currency: "TRY" };
+      (mockProductRepo.findAllForList as any).mockResolvedValue([{ ...row, salePrice: 18, vatRate: 0 }, { ...row, salePrice: null }]);
+      (mockPriceRateRepo.findAll as any).mockResolvedValue([]);
+      const [priced, plain] = await productService.listAllProductsForCompany(companyId);
+      expect(priced).toMatchObject({ salePrice: 18, vatRate: 0 });
+      expect(plain).not.toHaveProperty("salePrice");
+      expect(plain).not.toHaveProperty("vatRate");
+    });
+
+    it("saves them with a new product and skips empty ones", async () => {
+      const created = await productService.createProduct(companyId, { name: "Tül", code: "T1", price: 5, currency: "TRY", salePrice: 9, vatRate: 10 });
+      expect(created).toMatchObject({ price: 5, salePrice: 9, vatRate: 10 });
+      const plain = await productService.createProduct(companyId, { name: "Tül", code: "T2", price: 5, currency: "TRY", salePrice: null, vatRate: null });
+      expect(plain).not.toHaveProperty("salePrice");
+      expect(plain).not.toHaveProperty("vatRate");
+    });
+
+    it("sets, clears or leaves them on update", async () => {
+      await productService.updateProduct(companyId, productId, { salePrice: 12, vatRate: 0 });
+      expect(mockProductRepo.update).toHaveBeenLastCalledWith(productId, expect.objectContaining({ salePrice: 12, vatRate: 0 }), companyId, []);
+
+      await productService.updateProduct(companyId, productId, { salePrice: null, vatRate: null });
+      expect((mockProductRepo.update as any).mock.lastCall[1]).not.toHaveProperty("salePrice");
+      expect((mockProductRepo.update as any).mock.lastCall[3]).toEqual(["salePrice", "vatRate"]);
+
+      // Bu alanları bilmeyen eski uygulama ve tablodaki satır içi düzenleme göndermez: silinmez
+      await productService.updateProduct(companyId, productId, { name: "Yeni", price: 7 });
+      expect((mockProductRepo.update as any).mock.lastCall[1]).not.toHaveProperty("vatRate");
+      expect((mockProductRepo.update as any).mock.lastCall[3]).toEqual([]);
+    });
+  });
+
   describe("list endpoints (compact rows)", () => {
     const vendorObjectId = new ObjectId(vendorId);
     const otherVendorId = new ObjectId();

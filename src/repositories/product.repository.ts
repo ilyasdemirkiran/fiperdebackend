@@ -10,9 +10,9 @@ import { getCompanyProductsCollection, getProductsCollection } from "@/repositor
  * createdAt/updatedAt, sourceProductId ve vendorName (tedarikçi listesinden gelir) okunmaz: binlerce üründe
  * yanıtın ~%40'ı bunlardı.
  */
-const LIST_PROJECTION = { name: 1, code: 1, price: 1, currency: 1, vendorId: 1, description: 1, categoryId: 1 } as const;
+const LIST_PROJECTION = { name: 1, code: 1, price: 1, currency: 1, salePrice: 1, vatRate: 1, vendorId: 1, description: 1, categoryId: 1 } as const;
 
-export type ProductListRow = Pick<Product, "_id" | "name" | "code" | "price" | "currency" | "vendorId" | "categoryId"> & {
+export type ProductListRow = Pick<Product, "_id" | "name" | "code" | "price" | "currency" | "salePrice" | "vatRate" | "vendorId" | "categoryId"> & {
   /** Eski kayıtlarda null olabilir */
   description?: string | null;
 };

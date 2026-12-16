@@ -7,6 +7,7 @@ import { successResponse } from "@/utils/response";
 import {authMiddleware, requireCompany} from "@/middleware/auth";
 import { z } from "zod";
 import { currencySchema } from "@/types/currency";
+import { vatRateSchema } from "@/types/vat_rate";
 import { isEmpty } from "es-toolkit/compat";
 
 export const productRoutes = new Hono<Env>();
@@ -27,8 +28,13 @@ productRoutes.use("*", authMiddleware, requireCompany);
 export const createProductSchema = z.object({
   name: z.string().min(2, "En az 2 karakter gereklidir.").max(100),
   code: z.string().min(2, "En az 2 karakter gereklidir.").max(100),
+  /** Alış fiyatı (KDV hariç) */
   price: z.coerce.number().positive("Pozitif bir fiyat girilmelidir"),
   currency: currencySchema,
+  /** Satış fiyatı (KDV hariç, aynı para biriminde); null: tedarikçinin fiyat oranıyla hesaplanır */
+  salePrice: z.number().positive("Pozitif bir fiyat girilmelidir").nullish(),
+  /** null: tedarikçinin KDV'si geçer */
+  vatRate: vatRateSchema.nullish(),
   vendorId: z
     .string()
     .optional()
