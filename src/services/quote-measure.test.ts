@@ -8,6 +8,23 @@ describe("measureQuantity", () => {
     expect(measureQuantity({ unit: "m2", width: 250, height: 260, count: 2 })).toBe(13);
   });
 
+  test("raises each short side to the minimum on its own", () => {
+    const minSize = { width: 100, height: 200 };
+    const m2 = (width: number, height: number, count = 1) => measureQuantity({ unit: "m2", width, height, count }, minSize);
+    expect(m2(80, 260)).toBe(2.6);
+    expect(m2(150, 120)).toBe(3);
+    expect(m2(80, 150)).toBe(2);
+    expect(m2(80, 150, 3)).toBe(6);
+    // Sınırda ve üstünde ölçü olduğu gibi kalır
+    expect(m2(100, 200)).toBe(2);
+    expect(m2(247.5, 261.3)).toBe(6.467175);
+  });
+
+  test("a minimum on one side leaves the other alone and never touches metres", () => {
+    expect(measureQuantity({ unit: "m2", width: 50, height: 60, count: 1 }, { width: 100 })).toBe(0.6);
+    expect(measureQuantity({ unit: "pleat", width: 50, pleat: 2, count: 1 }, { width: 100, height: 200 })).toBe(1);
+  });
+
   test("pleat returns metres of fabric", () => {
     expect(measureQuantity({ unit: "pleat", width: 247.5, pleat: 2.5, count: 1 })).toBe(6.1875);
     expect(measureQuantity({ unit: "pleat", width: 320, pleat: 2, count: 1 })).toBe(6.4);

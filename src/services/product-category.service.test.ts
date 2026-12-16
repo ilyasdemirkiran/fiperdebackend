@@ -58,6 +58,30 @@ describe("ProductCategoryService", () => {
     expect(rows.get("tul")).not.toHaveProperty("pleat");
   });
 
+  it("starts blinds with the market's minimum size and keeps it off other units", async () => {
+    for (const id of ["stor", "zebra", "dikey"]) expect(await get(id)).toMatchObject({ minWidth: 100, minHeight: 200 });
+    for (const id of ["plise", "jaluzi"]) expect(await get(id)).toMatchObject({ minWidth: 100, minHeight: 100 });
+    for (const id of ["tul", "katlamali", "aksesuar"]) expect(await get(id)).not.toHaveProperty("minWidth");
+
+    expect(await service.update(companyId, "stor", { unit: "piece" })).not.toHaveProperty("minHeight");
+  });
+
+  it("changes or removes the minimum one side at a time, and the removal sticks", async () => {
+    expect(await service.update(companyId, "stor", { minWidth: 60 })).toMatchObject({ minWidth: 60, minHeight: 200 });
+    const cleared = await service.update(companyId, "stor", { minWidth: null, minHeight: null });
+    expect(cleared).not.toHaveProperty("minWidth");
+    expect(cleared).not.toHaveProperty("minHeight");
+    // Başka ayar değişince ya da birim gidip gelince hazır değer geri gelmez
+    await service.update(companyId, "stor", { hidden: true });
+    await service.update(companyId, "stor", { unit: "piece" });
+    expect(await service.update(companyId, "stor", { unit: "m2" })).not.toHaveProperty("minWidth");
+  });
+
+  it("saves a minimum on a company group only when it is priced by m²", async () => {
+    expect(await service.create(companyId, { name: "Halı", unit: "m2", minWidth: 80 })).toMatchObject({ minWidth: 80 });
+    expect(await service.create(companyId, { name: "Kumaş", unit: "pleat", minWidth: 80 })).not.toHaveProperty("minWidth");
+  });
+
   it("creates a company group and lists it after the built-in ones", async () => {
     const created = await service.create(companyId, { name: "Halı", unit: "m2", pleat: 3 });
     expect(created).toMatchObject({ name: "Halı", unit: "m2", system: false, hidden: false });

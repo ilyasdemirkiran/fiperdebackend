@@ -12,6 +12,9 @@ export type CategoryUnit = z.infer<typeof categoryUnitSchema>;
 /** Pile sıklığı: teklif satırıyla aynı sınır. 1 = pilesiz düz metre (korniş) */
 export const categoryPleatSchema = z.number().min(1).max(10);
 
+/** En az faturalanan en / boy, cm; teklif satırındaki ölçüyle aynı üst sınır */
+export const categoryMinSideSchema = z.number().positive("Minimum ölçü 0'dan büyük olmalı").max(10_000, "Minimum ölçü en fazla 10.000 cm olabilir");
+
 export type ProductCategory = {
   /** Hazır grupta sabit anahtar ("tul"), firmanın grubunda ObjectId hex */
   id: string;
@@ -21,6 +24,9 @@ export type ProductCategory = {
   unit: CategoryUnit;
   /** Yalnızca `unit: "pleat"`: teklifte önerilen pile sıklığı */
   pleat?: number;
+  /** Yalnızca `unit: "m2"`: en az faturalanan en / boy (cm); yoksa o kenarda minimum uygulanmaz */
+  minWidth?: number;
+  minHeight?: number;
   hidden: boolean;
 };
 
@@ -31,6 +37,9 @@ export type ProductCategoryDb = {
   name?: string;
   unit?: CategoryUnit;
   pleat?: number;
+  /** null: firma hazır grubun minimumunu kaldırdı (alan yoksa hazır değer geçerli) */
+  minWidth?: number | null;
+  minHeight?: number | null;
   hidden?: boolean;
 };
 
@@ -39,6 +48,8 @@ export type ProductCategoryDb = {
  * - m²: stor, zebra, dikey/Japon, jaluzi, plise (perdesepeti.com.tr, perde.com, perdengelsin.com)
  * - pileli metre: tül; pile 1:2 seyrek, 1:2,5 normal, 1:3 sık (perde.com)
  * - düz metre: korniş / rustik (perde.com, TL/m)
+ * - minimum ölçü: stor, zebra, dikey/Japon 100 × 200 cm, kısa kenar ayrı yükseltilir (perdengelsin.com, perde.com,
+ *   perdesepeti.com.tr). Jaluzi ve plisede satıcılar 1 m² alan şart koşar; kenar karşılığı 100 × 100 cm
  * Kaynaklarda birimi açıkça yazmayanlar (güneşlik, katlamalı, ip perde, motor, aksesuar, montaj) yaygın
  * uygulamaya göre seçildi; firma her grubun birimini değiştirebilir.
  *
@@ -48,11 +59,11 @@ export const SYSTEM_CATEGORIES: readonly Omit<ProductCategory, "system" | "hidde
   { id: "tul", name: "Tül", unit: "pleat", pleat: 2.5 },
   { id: "fon", name: "Fon", unit: "pleat", pleat: 2 },
   { id: "guneslik", name: "Güneşlik", unit: "pleat", pleat: 2 },
-  { id: "stor", name: "Stor", unit: "m2" },
-  { id: "zebra", name: "Zebra", unit: "m2" },
-  { id: "plise", name: "Plise", unit: "m2" },
-  { id: "jaluzi", name: "Jaluzi", unit: "m2" },
-  { id: "dikey", name: "Dikey / Japon Panel", unit: "m2" },
+  { id: "stor", name: "Stor", unit: "m2", minWidth: 100, minHeight: 200 },
+  { id: "zebra", name: "Zebra", unit: "m2", minWidth: 100, minHeight: 200 },
+  { id: "plise", name: "Plise", unit: "m2", minWidth: 100, minHeight: 100 },
+  { id: "jaluzi", name: "Jaluzi", unit: "m2", minWidth: 100, minHeight: 100 },
+  { id: "dikey", name: "Dikey / Japon Panel", unit: "m2", minWidth: 100, minHeight: 200 },
   { id: "katlamali", name: "Katlamalı (Roman)", unit: "m2" },
   { id: "ip", name: "İp Perde", unit: "piece" },
   { id: "kornis", name: "Korniş / Rustik", unit: "pleat", pleat: 1 },
@@ -67,6 +78,8 @@ export const createProductCategorySchema = z.object({
   name: nameSchema,
   unit: categoryUnitSchema,
   pleat: categoryPleatSchema.optional(),
+  minWidth: categoryMinSideSchema.nullish(),
+  minHeight: categoryMinSideSchema.nullish(),
 });
 export type CreateProductCategoryInput = z.infer<typeof createProductCategorySchema>;
 
@@ -74,6 +87,8 @@ export const updateProductCategorySchema = z.object({
   name: nameSchema.optional(),
   unit: categoryUnitSchema.optional(),
   pleat: categoryPleatSchema.optional(),
+  minWidth: categoryMinSideSchema.nullable().optional(), // null: minimumu kaldır
+  minHeight: categoryMinSideSchema.nullable().optional(),
   hidden: z.boolean().optional(),
 });
 export type UpdateProductCategoryInput = z.infer<typeof updateProductCategorySchema>;

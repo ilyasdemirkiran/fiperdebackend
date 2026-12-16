@@ -11,6 +11,7 @@ import {
   type AddCustomItemInput,
   type UpdateQuoteItemInput,
   type QuoteItemMeasure,
+  type QuoteItemMinSize,
   type QuoteItemUnitHint,
   MAX_ITEM_QUANTITY,
   type QuoteItemLabel
@@ -221,7 +222,9 @@ export class QuoteService {
       }
 
       if (product.categoryId) categories ??= await this.categoryService.list(companyId);
-      const unitHint = this.unitHintOf(categories?.find((c) => c.id === product.categoryId));
+      const category = categories?.find((c) => c.id === product.categoryId);
+      const unitHint = this.unitHintOf(category);
+      const minSize = this.minSizeOf(category);
 
       const conversionRate = quote.conversions[product.currency];
       if (!conversionRate) {
@@ -247,6 +250,7 @@ export class QuoteService {
         description: input.description,
         quantity: input.quantity,
         ...(unitHint && { unitHint }),
+        ...(minSize && { minSize }),
         unitPrice,
         originalCurrency: product.currency,
         convertedUnitPrice,
@@ -272,9 +276,15 @@ export class QuoteService {
     return { unit: category.unit, ...(category.pleat && { pleat: category.pleat }) };
   }
 
+  /** m²'li grubun en az faturalanan ölçüsü; satıra kopyalanır */
+  private minSizeOf(category: ProductCategory | undefined): QuoteItemMinSize | undefined {
+    if (category?.unit !== "m2" || (!category.minWidth && !category.minHeight)) return undefined;
+    return { ...(category.minWidth && { width: category.minWidth }), ...(category.minHeight && { height: category.minHeight }) };
+  }
+
   /** Ölçüden m² / metre; sınır dışıysa 400 */
-  private quantityOf(measure: QuoteItemMeasure): number {
-    const quantity = measureQuantity(measure);
+  private quantityOf(measure: QuoteItemMeasure, minSize?: QuoteItemMinSize): number {
+    const quantity = measureQuantity(measure, minSize);
     if (quantity <= 0 || quantity > MAX_ITEM_QUANTITY) {
       throw new AppError(400, "Ölçüden hesaplanan miktar geçersiz", "INVALID_MEASURE");
     }
@@ -430,7 +440,7 @@ export class QuoteService {
     }
 
     if (updates.measure) {
-      item.quantity = this.quantityOf(updates.measure);
+      item.quantity = this.quantityOf(updates.measure, item.minSize);
       item.measure = updates.measure;
       delete item.unitHint;
     } else if (updates.measure === null || updates.quantity !== undefined) {

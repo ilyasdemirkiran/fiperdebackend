@@ -24,9 +24,16 @@ const nameKey = (name: string) => name.trim().replace(/\s+/g, " ").toLocaleLower
 /** Pile sıklığı yalnızca pileli metrede anlamlıdır */
 const withPleat = (unit: CategoryUnit, pleat: number | undefined) => (unit === "pleat" ? { pleat: pleat ?? DEFAULT_PLEAT } : {});
 
+type MinSize = Pick<ProductCategoryDb, "minWidth" | "minHeight">;
+/** Minimum ölçü yalnızca m²'de anlamlıdır; null / boş kenarda minimum yoktur */
+const withMinSize = (unit: CategoryUnit, { minWidth, minHeight }: MinSize) =>
+  unit === "m2" ? { ...(minWidth && { minWidth }), ...(minHeight && { minHeight }) } : {};
+/** Firmanın değeri (null dahil) hazır değeri ezer */
+const ownOr = (own: number | null | undefined, base: number | undefined) => (own === undefined ? base : own);
+
 /**
  * Ürün grupları. Hazır gruplar kodda durur, veritabanına yazılmaz: yeni ve eski her firmada kendiliğinden vardır.
- * Firma kendi grubunu ekler; hazır grubun yalnızca değiştirdiği ayarı (birim, pile, gizli) saklanır.
+ * Firma kendi grubunu ekler; hazır grubun yalnızca değiştirdiği ayarı (birim, pile, minimum ölçü, gizli) saklanır.
  */
 export class ProductCategoryService {
   constructor(
@@ -42,13 +49,22 @@ export class ProductCategoryService {
     const system = SYSTEM_CATEGORIES.map((base): ProductCategory => {
       const own: Partial<ProductCategoryDb> = byId.get(base.id) ?? {};
       const unit = own.unit ?? base.unit;
-      return { id: base.id, name: base.name, system: true, unit, ...withPleat(unit, own.pleat ?? base.pleat), hidden: own.hidden ?? false };
+      const minSize = { minWidth: ownOr(own.minWidth, base.minWidth), minHeight: ownOr(own.minHeight, base.minHeight) };
+      return {
+        id: base.id,
+        name: base.name,
+        system: true,
+        unit,
+        ...withPleat(unit, own.pleat ?? base.pleat),
+        ...withMinSize(unit, minSize),
+        hidden: own.hidden ?? false,
+      };
     });
     const custom = rows
       .filter((row) => !isSystemId(row._id) && row.name)
       .map((row): ProductCategory => {
         const unit = row.unit ?? "piece";
-        return { id: row._id, name: row.name!, system: false, unit, ...withPleat(unit, row.pleat), hidden: row.hidden ?? false };
+        return { id: row._id, name: row.name!, system: false, unit, ...withPleat(unit, row.pleat), ...withMinSize(unit, row), hidden: row.hidden ?? false };
       })
       .sort((a, b) => a.name.localeCompare(b.name, "tr"));
 
@@ -58,7 +74,7 @@ export class ProductCategoryService {
   async create(companyId: string, input: CreateProductCategoryInput): Promise<ProductCategory> {
     return runExclusive(`product-categories:${companyId}`, async () => {
       this.assertUniqueName(await this.list(companyId), input.name);
-      const category = { name: input.name, unit: input.unit, ...withPleat(input.unit, input.pleat) };
+      const category = { name: input.name, unit: input.unit, ...withPleat(input.unit, input.pleat), ...withMinSize(input.unit, input) };
       const id = new ObjectId().toHexString();
       await this.repository.create(companyId, { _id: id, ...category });
       return { id, ...category, system: false, hidden: false };
@@ -84,6 +100,8 @@ export class ProductCategoryService {
           ...(input.name !== undefined && !current.system && { name: input.name }),
           ...(input.hidden !== undefined && { hidden: input.hidden }),
           ...((input.unit !== undefined || input.pleat !== undefined) && { unit, ...pleat }),
+          ...(input.minWidth !== undefined && { minWidth: input.minWidth }),
+          ...(input.minHeight !== undefined && { minHeight: input.minHeight }),
           // Boş $set Mongo'da hata verir
           ...(Object.keys(input).length === 0 && { hidden: current.hidden }),
         },

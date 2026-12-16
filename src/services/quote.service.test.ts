@@ -54,6 +54,8 @@ describe("QuoteService Unit Tests", () => {
     listCategories = mock(async () => [
       { id: "tul", name: "Tül", system: true, unit: "pleat", pleat: 2.5, hidden: false },
       { id: "aksesuar", name: "Aksesuar", system: true, unit: "piece", hidden: false },
+      { id: "stor", name: "Stor", system: true, unit: "m2", minWidth: 100, minHeight: 200, hidden: false },
+      { id: "hali", name: "Halı", system: false, unit: "m2", hidden: false },
     ]);
     quoteService = new QuoteService(
       mockQuoteRepo as QuoteRepository,
@@ -106,6 +108,37 @@ describe("QuoteService Unit Tests", () => {
       expect(await edit({ measure: { unit: "pleat", width: 200, pleat: 2.5, count: 1 } })).not.toHaveProperty("unitHint");
       expect(await edit({ measure: null })).not.toHaveProperty("unitHint");
       expect((await edit({ customPrice: 90 })).unitHint).toEqual(base.unitHint as any);
+    });
+
+    it("copies the group's minimum size to the row, without changing the price yet", async () => {
+      const added = await add({ categoryId: "stor" });
+      expect(added.minSize).toEqual({ width: 100, height: 200 });
+      expect(added).toMatchObject({ quantity: 1, totalPrice: 100 });
+      for (const categoryId of ["hali", "tul", undefined]) {
+        (mockQuoteRepo.update as any).mockClear();
+        expect(await add({ categoryId })).not.toHaveProperty("minSize");
+      }
+    });
+
+    it("bills a small blind by its row's minimum; rows without one stay as measured", async () => {
+      const base = { id: "i1", name: "Stor", quantity: 1, unitPrice: 100, originalCurrency: "TRY", convertedUnitPrice: 100, totalPrice: 100 };
+      const edit = async (row: object, updates: any) => {
+        (mockQuoteRepo.update as any).mockReset();
+        (mockQuoteRepo.findById as any).mockResolvedValue(quoteWith([{ ...base, ...row }]));
+        (mockQuoteRepo.update as any).mockImplementation((_c: string, _i: string, u: any) => Promise.resolve(u));
+        await quoteService.updateItem(companyId, quoteId, "r1", "i1", updates);
+        return item((mockQuoteRepo.update as any).mock.calls[0][2].rooms);
+      };
+      const measure = { unit: "m2", width: 80, height: 260, count: 1 };
+      const minSize = { width: 100, height: 200 };
+
+      // Girilen ölçü olduğu gibi saklanır, yalnızca faturalanan miktar büyür
+      expect(await edit({ minSize }, { measure })).toMatchObject({ measure, quantity: 2.6, totalPrice: 260, minSize });
+      expect(await edit({}, { measure })).toMatchObject({ measure, quantity: 2.08, totalPrice: 208 });
+      // Ölçüsüz düzenleme eski miktarı korur
+      expect(await edit({ measure, quantity: 2.08 }, { customPrice: 50 })).toMatchObject({ quantity: 2.08, totalPrice: 104 });
+      // Adede dönüp yeniden ölçü girince minimum hâlâ geçerli
+      expect(await edit({ minSize, measure, quantity: 2.6 }, { measure: null })).toMatchObject({ quantity: 1, minSize });
     });
   });
 
