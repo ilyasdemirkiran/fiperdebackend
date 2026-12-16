@@ -56,6 +56,7 @@ describe("QuoteService Unit Tests", () => {
       { id: "aksesuar", name: "Aksesuar", system: true, unit: "piece", hidden: false },
       { id: "stor", name: "Stor", system: true, unit: "m2", minWidth: 100, minHeight: 200, hidden: false },
       { id: "hali", name: "Halı", system: false, unit: "m2", hidden: false },
+      { id: "jaluzi", name: "Jaluzi", system: true, unit: "m2", minArea: 1, hidden: false },
     ]);
     quoteService = new QuoteService(
       mockQuoteRepo as QuoteRepository,
@@ -114,6 +115,8 @@ describe("QuoteService Unit Tests", () => {
       const added = await add({ categoryId: "stor" });
       expect(added.minSize).toEqual({ width: 100, height: 200 });
       expect(added).toMatchObject({ quantity: 1, totalPrice: 100 });
+      (mockQuoteRepo.update as any).mockClear();
+      expect((await add({ categoryId: "jaluzi" })).minSize).toEqual({ area: 1 });
       for (const categoryId of ["hali", "tul", undefined]) {
         (mockQuoteRepo.update as any).mockClear();
         expect(await add({ categoryId })).not.toHaveProperty("minSize");
@@ -137,6 +140,9 @@ describe("QuoteService Unit Tests", () => {
       expect(await edit({}, { measure })).toMatchObject({ measure, quantity: 2.08, totalPrice: 208 });
       // Ölçüsüz düzenleme eski miktarı korur
       expect(await edit({ measure, quantity: 2.08 }, { customPrice: 50 })).toMatchObject({ quantity: 2.08, totalPrice: 104 });
+      // Alan sınırı yalnızca toplamı tamamlar: ince uzun perde ölçüldüğü gibi
+      expect(await edit({ minSize: { area: 1 } }, { measure: { unit: "m2", width: 50, height: 300, count: 1 } })).toMatchObject({ quantity: 1.5 });
+      expect(await edit({ minSize: { area: 1 } }, { measure: { unit: "m2", width: 50, height: 60, count: 1 } })).toMatchObject({ quantity: 1 });
       // Adede dönüp yeniden ölçü girince minimum hâlâ geçerli
       expect(await edit({ minSize, measure, quantity: 2.6 }, { measure: null })).toMatchObject({ quantity: 1, minSize });
     });

@@ -60,7 +60,14 @@ describe("ProductCategoryService", () => {
 
   it("starts blinds with the market's minimum size and keeps it off other units", async () => {
     for (const id of ["stor", "zebra", "dikey"]) expect(await get(id)).toMatchObject({ minWidth: 100, minHeight: 200 });
-    for (const id of ["plise", "jaluzi"]) expect(await get(id)).toMatchObject({ minWidth: 100, minHeight: 100 });
+    // Jaluzi ve plisede kenar değil toplam alan tamamlanır
+    for (const id of ["plise", "jaluzi"]) {
+      const category = await get(id);
+      expect(category).toMatchObject({ minArea: 1 });
+      expect(category).not.toHaveProperty("minWidth");
+      expect(category).not.toHaveProperty("minHeight");
+    }
+    for (const id of ["tul", "katlamali", "aksesuar", "stor"]) expect(await get(id)).not.toHaveProperty("minArea");
     for (const id of ["tul", "katlamali", "aksesuar"]) expect(await get(id)).not.toHaveProperty("minWidth");
 
     expect(await service.update(companyId, "stor", { unit: "piece" })).not.toHaveProperty("minHeight");
@@ -75,6 +82,9 @@ describe("ProductCategoryService", () => {
     await service.update(companyId, "stor", { hidden: true });
     await service.update(companyId, "stor", { unit: "piece" });
     expect(await service.update(companyId, "stor", { unit: "m2" })).not.toHaveProperty("minWidth");
+
+    expect(await service.update(companyId, "jaluzi", { minArea: 1.5 })).toMatchObject({ minArea: 1.5 });
+    expect(await service.update(companyId, "jaluzi", { minArea: null })).not.toHaveProperty("minArea");
   });
 
   it("saves a minimum on a company group only when it is priced by m²", async () => {

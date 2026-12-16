@@ -20,9 +20,20 @@ describe("measureQuantity", () => {
     expect(m2(247.5, 261.3)).toBe(6.467175);
   });
 
+  test("an area minimum raises only the total, per blind, the way venetian and pleated blinds are sold", () => {
+    const m2 = (width: number, height: number, count = 1) => measureQuantity({ unit: "m2", width, height, count }, { area: 1 });
+    expect(m2(50, 60)).toBe(1);
+    expect(m2(50, 300)).toBe(1.5);
+    expect(m2(200, 60)).toBe(1.2);
+    expect(m2(50, 60, 3)).toBe(3);
+    // Kenarlar önce tamamlanır, alan sınırı ardından
+    expect(measureQuantity({ unit: "m2", width: 80, height: 100, count: 1 }, { width: 100, area: 1.5 })).toBe(1.5);
+    expect(measureQuantity({ unit: "m2", width: 80, height: 200, count: 1 }, { width: 100, area: 1.5 })).toBe(2);
+  });
+
   test("a minimum on one side leaves the other alone and never touches metres", () => {
     expect(measureQuantity({ unit: "m2", width: 50, height: 60, count: 1 }, { width: 100 })).toBe(0.6);
-    expect(measureQuantity({ unit: "pleat", width: 50, pleat: 2, count: 1 }, { width: 100, height: 200 })).toBe(1);
+    expect(measureQuantity({ unit: "pleat", width: 50, pleat: 2, count: 1 }, { width: 100, height: 200, area: 5 })).toBe(1);
   });
 
   test("pleat returns metres of fabric", () => {

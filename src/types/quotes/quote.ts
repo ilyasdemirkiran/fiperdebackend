@@ -33,10 +33,15 @@ export const quoteItemUnitHintSchema = z.object({ unit: z.enum(["m2", "pleat"]),
 export type QuoteItemUnitHint = z.infer<typeof quoteItemUnitHintSchema>;
 
 /**
- * En az faturalanan en / boy (cm): m²'li grubun ayarı ürün eklenirken satıra kopyalanır. Grup sonradan değişse de
+ * En az faturalanan en / boy (cm) ve alan (m²): m²'li grubun ayarı ürün eklenirken satıra kopyalanır. Grup sonradan değişse de
  * var olan teklifin tutarı değişmez; alan yoksa (eski ya da manuel satır) minimum uygulanmaz.
  */
-export const quoteItemMinSizeSchema = z.object({ width: measureLengthSchema.optional(), height: measureLengthSchema.optional() });
+export const quoteItemMinSizeSchema = z.object({
+  width: measureLengthSchema.optional(),
+  height: measureLengthSchema.optional(),
+  /** m², perde başına; kenarlar tamamlandıktan sonra */
+  area: z.number().positive().max(10_000).optional(),
+});
 export type QuoteItemMinSize = z.infer<typeof quoteItemMinSizeSchema>;
 
 export const quoteItemSchema = z.object({

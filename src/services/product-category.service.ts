@@ -24,10 +24,10 @@ const nameKey = (name: string) => name.trim().replace(/\s+/g, " ").toLocaleLower
 /** Pile sıklığı yalnızca pileli metrede anlamlıdır */
 const withPleat = (unit: CategoryUnit, pleat: number | undefined) => (unit === "pleat" ? { pleat: pleat ?? DEFAULT_PLEAT } : {});
 
-type MinSize = Pick<ProductCategoryDb, "minWidth" | "minHeight">;
-/** Minimum ölçü yalnızca m²'de anlamlıdır; null / boş kenarda minimum yoktur */
-const withMinSize = (unit: CategoryUnit, { minWidth, minHeight }: MinSize) =>
-  unit === "m2" ? { ...(minWidth && { minWidth }), ...(minHeight && { minHeight }) } : {};
+type MinSize = Pick<ProductCategoryDb, "minWidth" | "minHeight" | "minArea">;
+/** Minimum ölçü yalnızca m²'de anlamlıdır; null / boş alanda minimum yoktur */
+const withMinSize = (unit: CategoryUnit, { minWidth, minHeight, minArea }: MinSize) =>
+  unit === "m2" ? { ...(minWidth && { minWidth }), ...(minHeight && { minHeight }), ...(minArea && { minArea }) } : {};
 /** Firmanın değeri (null dahil) hazır değeri ezer */
 const ownOr = (own: number | null | undefined, base: number | undefined) => (own === undefined ? base : own);
 
@@ -49,7 +49,11 @@ export class ProductCategoryService {
     const system = SYSTEM_CATEGORIES.map((base): ProductCategory => {
       const own: Partial<ProductCategoryDb> = byId.get(base.id) ?? {};
       const unit = own.unit ?? base.unit;
-      const minSize = { minWidth: ownOr(own.minWidth, base.minWidth), minHeight: ownOr(own.minHeight, base.minHeight) };
+      const minSize = {
+        minWidth: ownOr(own.minWidth, base.minWidth),
+        minHeight: ownOr(own.minHeight, base.minHeight),
+        minArea: ownOr(own.minArea, base.minArea),
+      };
       return {
         id: base.id,
         name: base.name,
@@ -102,6 +106,7 @@ export class ProductCategoryService {
           ...((input.unit !== undefined || input.pleat !== undefined) && { unit, ...pleat }),
           ...(input.minWidth !== undefined && { minWidth: input.minWidth }),
           ...(input.minHeight !== undefined && { minHeight: input.minHeight }),
+          ...(input.minArea !== undefined && { minArea: input.minArea }),
           // Boş $set Mongo'da hata verir
           ...(Object.keys(input).length === 0 && { hidden: current.hidden }),
         },

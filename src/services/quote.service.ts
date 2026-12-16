@@ -278,8 +278,12 @@ export class QuoteService {
 
   /** m²'li grubun en az faturalanan ölçüsü; satıra kopyalanır */
   private minSizeOf(category: ProductCategory | undefined): QuoteItemMinSize | undefined {
-    if (category?.unit !== "m2" || (!category.minWidth && !category.minHeight)) return undefined;
-    return { ...(category.minWidth && { width: category.minWidth }), ...(category.minHeight && { height: category.minHeight }) };
+    if (category?.unit !== "m2" || (!category.minWidth && !category.minHeight && !category.minArea)) return undefined;
+    return {
+      ...(category.minWidth && { width: category.minWidth }),
+      ...(category.minHeight && { height: category.minHeight }),
+      ...(category.minArea && { area: category.minArea }),
+    };
   }
 
   /** Ölçüden m² / metre; sınır dışıysa 400 */
