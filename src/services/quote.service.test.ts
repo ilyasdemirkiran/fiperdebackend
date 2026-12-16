@@ -880,6 +880,29 @@ describe("QuoteService Unit Tests", () => {
       expect("measure" in item).toBe(false);
     });
 
+    it("gives a custom item its group's minimum, and its unit only when no measure is sent", async () => {
+      setup();
+      const add = async (input: Partial<Parameters<typeof quoteService.addCustomItemToRoom>[3]>) =>
+        (await quoteService.addCustomItemToRoom(companyId, quoteId, "room-1", { name: "Stor", quantity: 1, unitPrice: 200, currency: "TRY", ...input }))
+          .rooms[0]!.items.at(-1)!;
+
+      const measured = await add({ categoryId: "stor", measure: { unit: "m2", width: 80, height: 260, count: 1 } });
+      expect(measured).toMatchObject({ minSize: { width: 100, height: 200 }, quantity: 2.6, totalPrice: 520 });
+      expect("unitHint" in measured).toBe(false);
+
+      const unmeasured = await add({ categoryId: "stor" });
+      expect(unmeasured).toMatchObject({ minSize: { width: 100, height: 200 }, unitHint: { unit: "m2" }, quantity: 1, totalPrice: 200 });
+
+      const venetian = await add({ name: "Jaluzi", categoryId: "jaluzi", measure: { unit: "m2", width: 50, height: 300, count: 1 } });
+      expect(venetian).toMatchObject({ minSize: { area: 1 }, quantity: 1.5 });
+
+      const plain = await add({ measure: { unit: "m2", width: 80, height: 260, count: 1 } });
+      expect(plain.quantity).toBe(2.08);
+      expect("minSize" in plain).toBe(false);
+
+      await expect(add({ categoryId: "yok" })).rejects.toThrow(AppError);
+    });
+
     it("rejects a measure whose computed quantity is above the limit", async () => {
       setup();
       await expect(update({ measure: { unit: "m2", width: 10_000, height: 10_000, count: 11 } })).rejects.toThrow(AppError);

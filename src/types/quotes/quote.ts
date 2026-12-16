@@ -174,6 +174,8 @@ export const addCustomItemSchema = z.object({
   name: z.string().min(1),
   quantity: z.number().min(0).max(MAX_ITEM_QUANTITY, maxQuantityMessage).default(0),
   measure: quoteItemMeasureSchema.optional(), // Verilirse quantity ondan hesaplanır
+  /** Ürün grubu: katalog ürünü gibi grubun birimi (`unitHint`) ve en az ölçüsü (`minSize`) satıra kopyalanır */
+  categoryId: z.string().min(1).max(100).optional(),
   unitPrice: z.number(),
   currency: currencySchema,
   discountType: quoteItemDiscountTypeSchema.optional(),

@@ -286,6 +286,13 @@ export class QuoteService {
     };
   }
 
+  /** Firmanın grubu (gizli olsa da); yoksa 400 */
+  private async categoryOf(companyId: string, categoryId: string): Promise<ProductCategory> {
+    const category = (await this.categoryService.list(companyId)).find((c) => c.id === categoryId);
+    if (!category) throw new AppError(400, "Ürün grubu bulunamadı", "CATEGORY_NOT_FOUND");
+    return category;
+  }
+
   /** Ölçüden m² / metre; sınır dışıysa 400 */
   private quantityOf(measure: QuoteItemMeasure, minSize?: QuoteItemMinSize): number {
     const quantity = measureQuantity(measure, minSize);
@@ -314,7 +321,11 @@ export class QuoteService {
       throw new AppError(400, `Conversion rate for ${input.currency} is not defined in this quote.`, "CONVERSION_MISSING");
     }
 
-    const quantity = input.measure ? this.quantityOf(input.measure) : input.quantity;
+    const category = input.categoryId ? await this.categoryOf(companyId, input.categoryId) : undefined;
+    // Ölçüsü verilen satır zaten o birimle açılır; ipucu yalnızca ölçüsüz satıra
+    const unitHint = input.measure ? undefined : this.unitHintOf(category);
+    const minSize = this.minSizeOf(category);
+    const quantity = input.measure ? this.quantityOf(input.measure, minSize) : input.quantity;
     const convertedUnitPrice = input.unitPrice * conversionRate;
     const { discountAmount, totalPrice, vatAmount, totalPriceWithVat } = this.calculateItemTotals(
       quantity,
@@ -332,6 +343,8 @@ export class QuoteService {
       description: input.description,
       quantity,
       ...(input.measure && { measure: input.measure }),
+      ...(unitHint && { unitHint }),
+      ...(minSize && { minSize }),
       unitPrice: input.unitPrice,
       originalCurrency: input.currency,
       convertedUnitPrice,
