@@ -313,7 +313,8 @@ managementRoutes.delete("/documents/:id", async (c) => {
 
 const productSchema = z.object({
   name: z.string().min(2),
-  code: z.string().min(2),
+  /** İsteğe bağlı; boş → undefined (güncellemede kod silinir, firma kopyalarından da senkronla kalkar) */
+  code: z.string().trim().max(100).optional().transform((val) => (val ? val : undefined)),
   price: z.coerce.number().positive(),
   currency: z.enum(["TRY", "USD", "EUR"]),
   description: z.string().optional().transform((val) => (val && val.trim() !== "" ? val : undefined)),

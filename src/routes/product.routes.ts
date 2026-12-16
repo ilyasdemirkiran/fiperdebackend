@@ -27,7 +27,13 @@ productRoutes.use("*", authMiddleware, requireCompany);
 // Input schemas
 export const createProductSchema = z.object({
   name: z.string().min(2, "En az 2 karakter gereklidir.").max(100),
-  code: z.string().min(2, "En az 2 karakter gereklidir.").max(100),
+  /** Ürün kodu, isteğe bağlı. Boş / null → null: oluştururken kodsuz, güncellerken kodu siler; alan yoksa kod değişmez */
+  code: z
+    .string()
+    .trim()
+    .max(100, "Ürün kodu en fazla 100 karakter olabilir")
+    .nullish()
+    .transform((val) => (val === undefined ? undefined : val || null)),
   /** Alış fiyatı (KDV hariç) */
   price: z.coerce.number().positive("Pozitif bir fiyat girilmelidir"),
   currency: currencySchema,

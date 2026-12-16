@@ -7,7 +7,8 @@ import {ObjectId} from "mongodb";
 export const productSchema = z.object({
   _id: z.custom<ObjectId>().optional(),
   name: z.string().min(2, "En az 2 karakter gereklidir.").max(100),
-  code: z.string().min(2, "En az 2 karakter gereklidir.").max(100, "Max 100 karakter"),
+  /** Ürün kodu; isteğe bağlı (kodsuz ürün alanı hiç taşımaz) */
+  code: z.string().max(100, "Max 100 karakter").optional(),
   price: z.coerce.number<number>("Fiyat girmeniz gerekiyor.").positive({error: "Positive olmak zorunda"}),
   currency: currencySchema,
   /** Firmanın elle girdiği satış fiyatı (KDV hariç, `currency` ile). Yoksa satış fiyatı `price` × tedarikçinin fiyat oranıdır. Master senkronu dokunmaz. */

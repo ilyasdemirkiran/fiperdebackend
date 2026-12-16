@@ -181,6 +181,34 @@ describe("ProductService Unit Tests", () => {
     });
   });
 
+  describe("optional product code", () => {
+    beforeEach(() => {
+      (mockProductRepo.exists as any).mockResolvedValue(true);
+      (mockProductRepo.update as any).mockImplementation(async (_id: string, u: any) => u);
+      (mockProductRepo.create as any).mockImplementation(async (p: any) => p);
+    });
+
+    it("saves a product without a code and keeps the field out of the record", async () => {
+      for (const code of [undefined, null, ""]) {
+        const created = await productService.createProduct(companyId, { name: "Tül", code, price: 5, currency: "TRY" });
+        expect(created).not.toHaveProperty("code");
+      }
+      expect(await productService.createProduct(companyId, { name: "Tül", code: "T1", price: 5, currency: "TRY" })).toMatchObject({ code: "T1" });
+    });
+
+    it("sets, clears or leaves the code on update", async () => {
+      await productService.updateProduct(companyId, productId, { code: "K2" });
+      expect(mockProductRepo.update).toHaveBeenLastCalledWith(productId, expect.objectContaining({ code: "K2" }), companyId, []);
+
+      await productService.updateProduct(companyId, productId, { code: null });
+      expect((mockProductRepo.update as any).mock.lastCall[1]).not.toHaveProperty("code");
+      expect((mockProductRepo.update as any).mock.lastCall[3]).toEqual(["code"]);
+
+      await productService.updateProduct(companyId, productId, { name: "Yeni" });
+      expect((mockProductRepo.update as any).mock.lastCall[3]).toEqual([]);
+    });
+  });
+
   describe("list endpoints (compact rows)", () => {
     const vendorObjectId = new ObjectId(vendorId);
     const otherVendorId = new ObjectId();

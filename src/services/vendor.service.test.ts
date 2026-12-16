@@ -91,6 +91,19 @@ describe("VendorService Unit Tests", () => {
       expect(mockVendorRepo.delete).toHaveBeenCalledWith(vendorId, companyId);
     });
 
+    it("adds products without a code, leaving the field out", async () => {
+      (mockVendorRepo.findById as any).mockResolvedValue(created);
+      (mockProductRepo.bulkCreate as any).mockImplementation(async (p: any[]) => p);
+
+      await vendorService.addProducts(companyId, vendorId, [
+        { name: "Kadife", code: null, price: 100, currency: "TRY" },
+        { name: "Tül", price: 20, currency: "USD" },
+      ]);
+
+      const [rows] = (mockProductRepo.bulkCreate as any).mock.calls[0];
+      expect(rows.map((r: any) => "code" in r)).toEqual([false, false]);
+    });
+
     it("does not add products to an unknown vendor", async () => {
       (mockVendorRepo.findById as any).mockResolvedValue(null);
 

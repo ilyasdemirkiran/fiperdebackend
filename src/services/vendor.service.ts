@@ -14,7 +14,10 @@ import { isAdmin } from "@/types/user/fi_user";
 import { Timestamp } from "firebase-admin/firestore";
 import { Binary, ObjectId } from "mongodb";
 
-export type BulkProductInput = Pick<Product, "name" | "code" | "price" | "currency" | "description">;
+export type BulkProductInput = Pick<Product, "name" | "price" | "currency" | "description"> & {
+  /** Boş / null: kodsuz ürün */
+  code?: string | null;
+};
 
 export class VendorService {
   private repository: VendorRepository;
@@ -102,7 +105,7 @@ export class VendorService {
   ): Promise<number> {
     const now = Timestamp.now();
     const created = await this.productRepository.bulkCreate(
-      products.map((p) => ({ ...p, vendorName, createdAt: now }) as Omit<Product, "_id">),
+      products.map(({ code, ...p }) => ({ ...p, ...(code && { code }), vendorName, createdAt: now }) as Omit<Product, "_id">),
       vendorId,
       companyId
     );

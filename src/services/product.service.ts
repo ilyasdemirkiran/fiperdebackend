@@ -119,7 +119,8 @@ export class ProductService {
     companyId: string,
     data: {
       name: string;
-      code: string;
+      /** Boş / null: kodsuz ürün */
+      code?: string | null;
       price: number;
       currency: "TRY" | "USD" | "EUR";
       vendorId?: string;
@@ -143,7 +144,7 @@ export class ProductService {
 
     const productData: Omit<Product, "_id" | "vendorId"> & { vendorName?: string } = {
       name: data.name,
-      code: data.code,
+      ...(data.code && { code: data.code }),
       price: data.price,
       currency: data.currency,
       ...(data.salePrice != null && { salePrice: data.salePrice }),
@@ -189,8 +190,10 @@ export class ProductService {
   async updateProduct(
     companyId: string,
     id: string,
-    { categoryId, salePrice, vatRate, ...updates }: Partial<Pick<Product, "name" | "code" | "price" | "currency" | "description">> & {
+    { code, categoryId, salePrice, vatRate, ...updates }: Partial<Pick<Product, "name" | "price" | "currency" | "description">> & {
       vendorId?: string | ObjectId;
+      /** null / boş: kodu sil; alan yoksa kod değişmez */
+      code?: string | null;
       /** null / boş: gruptan çıkar; alan yoksa grup değişmez (grubu bilmeyen eski uygulama) */
       categoryId?: string | null;
       /** null: kaldır (fiyat oranı / tedarikçinin KDV'si geçer); alan yoksa değişmez (bu alanları bilmeyen eski uygulama) */
@@ -216,12 +219,14 @@ export class ProductService {
 
     const updatePayload: any = {
       ...updates,
+      ...(code && { code }),
       ...(categoryId && { categoryId }),
       ...(salePrice != null && { salePrice }),
       ...(vatRate != null && { vatRate }),
       updatedAt: Timestamp.now(),
     };
     const unset: (keyof Product)[] = [];
+    if (code !== undefined && !code) unset.push("code");
     if (categoryId !== undefined && !categoryId) unset.push("categoryId");
     if (salePrice === null) unset.push("salePrice");
     if (vatRate === null) unset.push("vatRate");

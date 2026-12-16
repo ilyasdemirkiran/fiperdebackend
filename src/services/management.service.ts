@@ -436,7 +436,7 @@ export class ManagementService {
       await this.productRepo.bulkCreate(
         plan.toCreate.map((product) => ({
           name: product.name,
-          code: product.code,
+          ...(product.code && { code: product.code }),
           price: product.price,
           currency: product.currency,
           description: product.description,
@@ -628,8 +628,10 @@ export class ManagementService {
   ): Promise<Product> {
     const vendor = await this.prepareVendorChange(vendorId);
 
+    const { code, ...rest } = data;
     const productData: Omit<Product, "_id" | "vendorId"> & { vendorName?: string } = {
-      ...data,
+      ...rest,
+      ...(code && { code }),
       vendorName: vendor.name,
       createdAt: Timestamp.now(),
     };
@@ -682,8 +684,9 @@ export class ManagementService {
   ): Promise<Product[]> {
     const vendor = await this.prepareVendorChange(vendorId);
 
-    const productsData = products.map((p) => ({
+    const productsData = products.map(({ code, ...p }) => ({
       ...p,
+      ...(code && { code }),
       vendorName: vendor.name,
       createdAt: Timestamp.now(),
     }));

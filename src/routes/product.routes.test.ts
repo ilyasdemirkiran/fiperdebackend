@@ -2,12 +2,27 @@ import {afterEach, beforeEach, describe, expect, it, spyOn} from "bun:test";
 import {Hono} from "hono";
 import {cors} from "hono/cors";
 import type {Env} from "@/types/hono";
-import {productRoutes} from "./product.routes";
+import {createProductSchema, productRoutes} from "./product.routes";
 import {ProductService} from "@/services/product.service";
 import {UserRepository} from "@/repositories/user.repository";
 import {UserCredentialsRepository} from "@/repositories/user-credentials.repository";
 import {signAuthToken} from "@/utils/jwt";
 import {errorHandler} from "@/middleware/error-handler";
+
+describe("createProductSchema - optional code", () => {
+  const base = {name: "Tül", price: 10, currency: "TRY"};
+
+  it("accepts a product without a code and turns an empty code into null", () => {
+    expect(createProductSchema.parse(base)).not.toHaveProperty("code");
+    expect(createProductSchema.parse({...base, code: "  "}).code).toBeNull();
+    expect(createProductSchema.parse({...base, code: null}).code).toBeNull();
+    expect(createProductSchema.parse({...base, code: " A "}).code).toBe("A");
+  });
+
+  it("rejects a code longer than 100 characters", () => {
+    expect(createProductSchema.safeParse({...base, code: "x".repeat(101)}).success).toBe(false);
+  });
+});
 
 describe("Product list routes - conditional GET", () => {
   let app: Hono<Env>;
