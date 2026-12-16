@@ -2,6 +2,7 @@ import { VendorRepository } from "@/repositories/vendor.repository";
 import { ProductRepository } from "@/repositories/product.repository";
 import { VendorDocumentRepository } from "@/repositories/vendor-document.repository";
 import { VendorPriceRateRepository } from "@/repositories/vendor-price-rate.repository";
+import { ProductCategoryService } from "@/services/product-category.service";
 import type { Vendor } from "@/types/vendor/vendor";
 import type { Product } from "@/types/vendor/product/product";
 import type { VendorDocument, VendorDocumentMetadata } from "@/types/vendor/vendor_document";
@@ -17,6 +18,8 @@ import { Binary, ObjectId } from "mongodb";
 export type BulkProductInput = Pick<Product, "name" | "price" | "currency" | "description"> & {
   /** Boş / null: kodsuz ürün */
   code?: string | null;
+  /** Ürün grubu (hazır ya da firmanın); boş / null: grupsuz */
+  categoryId?: string | null;
 };
 
 export class VendorService {
@@ -24,17 +27,20 @@ export class VendorService {
   private productRepository: ProductRepository;
   private documentRepository: VendorDocumentRepository;
   private priceRateRepository: VendorPriceRateRepository;
+  private categoryService: Pick<ProductCategoryService, "assertExists">;
 
   constructor(
     repository?: VendorRepository,
     productRepository?: ProductRepository,
     documentRepository?: VendorDocumentRepository,
-    priceRateRepository?: VendorPriceRateRepository
+    priceRateRepository?: VendorPriceRateRepository,
+    categoryService?: Pick<ProductCategoryService, "assertExists">
   ) {
     this.repository = repository ?? new VendorRepository();
     this.productRepository = productRepository ?? new ProductRepository();
     this.documentRepository = documentRepository ?? new VendorDocumentRepository();
     this.priceRateRepository = priceRateRepository ?? new VendorPriceRateRepository();
+    this.categoryService = categoryService ?? new ProductCategoryService();
   }
 
   private assertSudo(role: UserRole): void {
@@ -75,6 +81,8 @@ export class VendorService {
     data: Parameters<VendorService["createVendor"]>[1],
     products: BulkProductInput[]
   ): Promise<{ vendor: Vendor; productCount: number }> {
+    // Bilinmeyen grup tedarikçi açılmadan reddedilir
+    await this.assertCategories(companyId, products);
     const vendor = await this.createVendor(companyId, data);
     const vendorId = String(vendor._id);
     try {
@@ -94,7 +102,14 @@ export class VendorService {
   /** Kayıtlı tedarikçiye toplu ürün ekler; eklenen ürün sayısını döner */
   async addProducts(companyId: string, vendorId: string, products: BulkProductInput[]): Promise<number> {
     const vendor = await this.getVendor(companyId, vendorId);
+    await this.assertCategories(companyId, products);
     return await this.insertProducts(companyId, vendorId, vendor.name, products);
+  }
+
+  /** Satırlardaki her farklı grubu bir kez doğrular */
+  private async assertCategories(companyId: string, products: BulkProductInput[]): Promise<void> {
+    const ids = new Set(products.map((p) => p.categoryId).filter((id): id is string => !!id));
+    for (const id of ids) await this.categoryService.assertExists(companyId, id);
   }
 
   private async insertProducts(
@@ -105,7 +120,10 @@ export class VendorService {
   ): Promise<number> {
     const now = Timestamp.now();
     const created = await this.productRepository.bulkCreate(
-      products.map(({ code, ...p }) => ({ ...p, ...(code && { code }), vendorName, createdAt: now }) as Omit<Product, "_id">),
+      products.map(
+        ({ code, categoryId, ...p }) =>
+          ({ ...p, ...(code && { code }), ...(categoryId && { categoryId }), vendorName, createdAt: now }) as Omit<Product, "_id">
+      ),
       vendorId,
       companyId
     );

@@ -20,6 +20,8 @@ describe("VendorService Unit Tests", () => {
   const companyId = "comp-1";
   const vendorId = "507f1f77bcf86cd799439011";
 
+  let assertCategory: ReturnType<typeof mock>;
+
   beforeEach(() => {
     spyOn(logger, "info").mockImplementation(() => {});
     spyOn(logger, "error").mockImplementation(() => {});
@@ -53,11 +55,15 @@ describe("VendorService Unit Tests", () => {
       bulkUpsert: mock(),
     };
 
+    assertCategory = mock(async (_companyId: string, id: string) => {
+      if (id === "yok") throw new AppError(400, "Product group not found", "CATEGORY_NOT_FOUND");
+    });
     vendorService = new VendorService(
       mockVendorRepo as VendorRepository,
       mockProductRepo as ProductRepository,
       mockDocRepo as VendorDocumentRepository,
-      mockPriceRateRepo as VendorPriceRateRepository
+      mockPriceRateRepo as VendorPriceRateRepository,
+      { assertExists: assertCategory }
     );
   });
 
@@ -102,6 +108,32 @@ describe("VendorService Unit Tests", () => {
 
       const [rows] = (mockProductRepo.bulkCreate as any).mock.calls[0];
       expect(rows.map((r: any) => "code" in r)).toEqual([false, false]);
+    });
+
+    it("adds products with their group, checking each group once", async () => {
+      (mockVendorRepo.findById as any).mockResolvedValue(created);
+      (mockProductRepo.bulkCreate as any).mockImplementation(async (p: any[]) => p);
+
+      await vendorService.addProducts(companyId, vendorId, [
+        { name: "Tül 1", price: 10, currency: "TRY", categoryId: "tul" },
+        { name: "Tül 2", price: 12, currency: "TRY", categoryId: "tul" },
+        { name: "Ray", price: 5, currency: "TRY", categoryId: null },
+      ]);
+
+      const [rows] = (mockProductRepo.bulkCreate as any).mock.calls[0];
+      expect(rows.map((r: any) => r.categoryId)).toEqual(["tul", "tul", undefined]);
+      expect("categoryId" in rows[2]).toBe(false);
+      expect(assertCategory).toHaveBeenCalledTimes(1);
+    });
+
+    it("refuses an unknown group before creating the vendor", async () => {
+      await expect(
+        vendorService.createVendorWithProducts(companyId, { name: "Mavi Kumaş" }, [
+          { name: "Kadife", price: 100, currency: "TRY", categoryId: "yok" },
+        ])
+      ).rejects.toThrow(AppError);
+      expect(mockVendorRepo.create).not.toHaveBeenCalled();
+      expect(mockProductRepo.bulkCreate).not.toHaveBeenCalled();
     });
 
     it("does not add products to an unknown vendor", async () => {

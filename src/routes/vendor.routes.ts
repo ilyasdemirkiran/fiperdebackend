@@ -56,8 +56,8 @@ const createVendorSchema = z.object({
 
 const updateVendorSchema = createVendorSchema.partial();
 
-// Toplu girişte tedarikçi adresten/istekten belli: satırdaki vendorId kabul edilmez
-const bulkProductsSchema = z.array(createProductSchema.omit({ vendorId: true, categoryId: true, salePrice: true, vatRate: true })).max(2000, "En fazla 2000 ürün");
+// Toplu girişte tedarikçi adresten/istekten belli: satırdaki vendorId kabul edilmez. Ürün grubu satır satır gelebilir
+const bulkProductsSchema = z.array(createProductSchema.omit({ vendorId: true, salePrice: true, vatRate: true })).max(2000, "En fazla 2000 ürün");
 
 const createVendorWithProductsSchema = createVendorSchema.extend({ products: bulkProductsSchema.default([]) });
 
