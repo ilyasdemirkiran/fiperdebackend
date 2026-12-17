@@ -29,9 +29,6 @@ Thumbs.db
 *.swo
 *~
 
-# Docker
-.dockerignore
-
 # SSL Certificates (Let's Encrypt)
 certbot/
 

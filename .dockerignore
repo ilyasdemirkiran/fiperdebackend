@@ -1,0 +1,62 @@
+# Docker derleme bağlamından çıkarılanlar. İmaja yalnızca kod ve bağımlılık
+# tanımı girer (bkz. Dockerfile). Burada olmayan her dosya her derlemede
+# önbelleğe kopyalanır: büyük ya da gizli dosya eklersen buraya da ekle.
+
+# Git
+.git
+.gitignore
+
+# Dependencies (imajda bun install kurar)
+node_modules
+bun.lockb
+yarn.lock
+pnpm-lock.yaml
+pnpm-workspace.yaml
+
+# Environment / secrets (container ortamı compose env_file ile alır)
+.env
+.env.*
+!.env.example
+firebase-service-account.json
+mongo-keyfile
+
+# Data and uploads (storage compose'da container'a bağlanır)
+storage
+.dbseed
+*.zip
+*.gz
+*.archive
+
+# Server config (imaja girmez)
+nginx
+certbot
+init-letsencrypt.sh
+docker-compose*.yml
+Dockerfile
+.dockerignore
+
+# Logs
+logs
+*.log
+
+# Build
+dist
+build
+bin
+
+# IDE / tools
+.vscode
+.idea
+.cursor
+.openidea
+.gemini
+*.swp
+
+# OS
+**/.DS_Store
+**/Thumbs.db
+
+# Documentation
+*.md
+*.postman_collection.json
+*.postman_environment.json
