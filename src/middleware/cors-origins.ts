@@ -13,6 +13,9 @@ const STATIC_ORIGINS = new Set([
   "https://www.fisoft.app",
   "https://fiperde.netlify.app",
   "https://fiperdetest.netlify.app",
+  // Tanıtım sitesi: hesap silme sayfası (/delete-account) giriş yapıp hesabı tarayıcıdan siler
+  "https://fisoft.tech",
+  "https://perde.fisoft.tech",
   // Capacitor: iOS `capacitor://localhost`, Android `https://localhost` (eski sürümler http)
   "capacitor://localhost",
   "ionic://localhost",

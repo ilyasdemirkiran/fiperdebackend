@@ -8,6 +8,8 @@ describe("isAllowedOrigin", () => {
       "https://fisoft.app",
       "https://fiperdetest.netlify.app",
       "https://6a1b2c--fiperde.netlify.app",
+      "https://fisoft.tech",
+      "https://perde.fisoft.tech",
       "capacitor://localhost",
       "https://localhost",
       "http://localhost:5173",
@@ -25,6 +27,12 @@ describe("isAllowedOrigin", () => {
       "https://attacker.netlify.app",
       "https://x--attacker.netlify.app",
       "http://fisoft.app",
+      "https://fisoft.tech.evil.example",
+      "https://evilfisoft.tech",
+      "https://perde.fisoft.tech.evil.example",
+      "https://other.fisoft.tech",
+      "http://fisoft.tech",
+      "http://perde.fisoft.tech",
       "null",
     ]) {
       expect(isAllowedOrigin(origin, new Set())).toBe(false);
