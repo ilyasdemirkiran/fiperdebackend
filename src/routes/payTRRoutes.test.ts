@@ -2,7 +2,9 @@ import {afterEach, beforeEach, describe, expect, it, spyOn} from "bun:test";
 import crypto from "crypto";
 import {Hono} from "hono";
 import axios from "axios";
-import {buildUserBasket, payTRPublicRoutes, payTRRoutes, PLAN_AMOUNTS_KURUS} from "./payTRRoutes";
+import {buildUserBasket, payTRPublicRoutes, payTRRoutes} from "./payTRRoutes";
+import {SUBSCRIPTION_PLANS} from "@/services/subscription-plans";
+import type {SubscriptionPlan} from "@/types/subscription/subscription";
 import {UserRepository} from "@/repositories/user.repository";
 import {UserCredentialsRepository} from "@/repositories/user-credentials.repository";
 import {signAuthToken} from "@/utils/jwt";
@@ -17,8 +19,8 @@ const callbackBody = (overrides: Record<string, string> = {}) => {
   const base = {
     merchant_oid: "6a76d8d32b19d9a2fcfbad70ID6b1192f0e248f3197dfad041",
     status: "success",
-    total_amount: "180000",
-    payment_amount: "180000",
+    total_amount: "90000",
+    payment_amount: "90000",
     currency: "TL",
     test_mode: "0",
     payment_type: "card",
@@ -71,7 +73,7 @@ describe("POST /api/payTRPublic/callback", () => {
     expect(renew).toHaveBeenCalledWith({
       companyId: "6a76d8d32b19d9a2fcfbad70",
       paytrMerchantOid: "6a76d8d32b19d9a2fcfbad70ID6b1192f0e248f3197dfad041",
-      paytrPaymentAmount: 180000,
+      paytrPaymentAmount: 90000,
     });
   });
 
@@ -99,13 +101,13 @@ describe("PayTR user_basket", () => {
   const decode = (basket: string) => JSON.parse(Buffer.from(basket, "base64").toString("utf8"));
 
   it("matches the payment amount of each plan", () => {
-    for (const plan of ["monthly", "yearly"] as const) {
+    for (const plan of ["monthly", "semiannual", "yearly"] as const) {
       const [[name, unitPrice, qty]] = decode(buildUserBasket(plan));
       expect(name).toContain("Fi-Perde");
       expect(qty).toBe(1);
-      expect(Math.round(Number(unitPrice) * 100)).toBe(PLAN_AMOUNTS_KURUS[plan]);
+      expect(Math.round(Number(unitPrice) * 100)).toBe(SUBSCRIPTION_PLANS[plan].amountKurus);
     }
-    expect(decode(buildUserBasket("yearly"))[0][1]).toBe("18000.00");
+    expect(decode(buildUserBasket("yearly"))[0][1]).toBe("7200.00");
   });
 });
 
@@ -133,24 +135,38 @@ describe("POST /api/payTR/token", () => {
     spies = [];
   });
 
-  const requestToken = () =>
+  const requestToken = (plan: string = "yearly") =>
     app.request("/api/payTR/token", {
       method: "POST",
       headers: {Authorization: `Bearer ${authToken}`, "Content-Type": "application/json"},
-      body: JSON.stringify({plan: "yearly"}),
+      body: JSON.stringify({plan}),
     });
 
-  it("sends the plan amount and a matching basket", async () => {
+  // KDV hariç 750 / 3.600 / 6.000 ₺ + %20 KDV, kuruş cinsinden
+  it.each<[SubscriptionPlan, string]>([
+    ["monthly", "90000"],
+    ["semiannual", "432000"],
+    ["yearly", "720000"],
+  ])("sends the %s amount and a matching basket", async (plan, amount) => {
     const post = spyOn(axios, "post").mockResolvedValue({data: {status: "success", token: "tok"}} as any);
     spies.push(post);
 
-    const res = await requestToken();
+    const res = await requestToken(plan);
     expect(res.status).toBe(200);
     expect(((await res.json()) as any).token).toBe("tok");
 
     const params = post.mock.calls[0]![1] as URLSearchParams;
-    expect(params.get("payment_amount")).toBe("1800000");
-    expect(params.get("user_basket")).toBe(buildUserBasket("yearly"));
+    expect(params.get("payment_amount")).toBe(amount);
+    expect(params.get("user_basket")).toBe(buildUserBasket(plan));
+  });
+
+  it("rejects an unknown plan without contacting PayTR", async () => {
+    const post = spyOn(axios, "post").mockResolvedValue({data: {status: "success", token: "tok"}} as any);
+    spies.push(post);
+
+    const res = await requestToken("weekly");
+    expect(res.status).toBe(400);
+    expect(post).not.toHaveBeenCalled();
   });
 
   it("returns a PayTR rejection in the standard error envelope", async () => {

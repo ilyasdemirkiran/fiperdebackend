@@ -1,6 +1,6 @@
 import {z} from "zod";
 
-export const subscriptionPlanSchema = z.enum(["monthly", "yearly"]);
+export const subscriptionPlanSchema = z.enum(["monthly", "semiannual", "yearly"]);
 
 export const subscriptionStatusSchema = z.enum([
   "active", // Aktif odeme yapilmis abonelik

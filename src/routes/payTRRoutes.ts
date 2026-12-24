@@ -9,7 +9,8 @@ import {ObjectId} from "mongodb";
 import {SubscriptionService} from "@/services/subscription.service";
 import type {FIUser} from "@/types/user/fi_user";
 import {AppError} from "@/middleware/error-handler";
-import {subscriptionPlanSchema} from "@/types/subscription/subscription";
+import {subscriptionPlanSchema, type SubscriptionPlan} from "@/types/subscription/subscription";
+import {SUBSCRIPTION_PLANS} from "@/services/subscription-plans";
 import {env} from "@/config/env";
 import {logger} from "@/utils/logger";
 import {clientIp} from "@/middleware/security";
@@ -42,14 +43,10 @@ const getTokenSchema = z.object({
   plan: subscriptionPlanSchema,
 })
 
-/** Plan tutarları kuruş cinsinden (KDV dahil): aylık 1.800 ₺, yıllık 18.000 ₺ */
-export const PLAN_AMOUNTS_KURUS = {monthly: 180000, yearly: 1800000} as const;
-const PLAN_BASKET_NAMES = {monthly: "Fi-Perde Aylık Abonelik", yearly: "Fi-Perde Yıllık Abonelik"} as const;
-
-/** PayTR `user_basket`: [ad, birim fiyat (TL, "1800.00"), adet] satırları, base64 JSON */
-export function buildUserBasket(plan: keyof typeof PLAN_AMOUNTS_KURUS): string {
-  const unitPrice = (PLAN_AMOUNTS_KURUS[plan] / 100).toFixed(2);
-  return Buffer.from(JSON.stringify([[PLAN_BASKET_NAMES[plan], unitPrice, 1]])).toString("base64");
+/** PayTR `user_basket`: [ad, birim fiyat (TL, "900.00"), adet] satırları, base64 JSON */
+export function buildUserBasket(plan: SubscriptionPlan): string {
+  const {amountKurus, basketName} = SUBSCRIPTION_PLANS[plan];
+  return Buffer.from(JSON.stringify([[basketName, (amountKurus / 100).toFixed(2), 1]])).toString("base64");
 }
 
 payTRRoutes.post("/token", async (c) => {
@@ -73,7 +70,7 @@ payTRRoutes.post("/token", async (c) => {
   const {
     plan,
   } = getTokenSchema.parse(body);
-  const payment_amount = String(PLAN_AMOUNTS_KURUS[plan]);
+  const payment_amount = String(SUBSCRIPTION_PLANS[plan].amountKurus);
 
   const merchant_oid = merchantOIDGenerator.generate(user);
 

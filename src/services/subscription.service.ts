@@ -1,7 +1,8 @@
 import {SubscriptionRepository} from "@/repositories/subscription.repository";
 import type {FIUser} from "@/types/user/fi_user";
 import {AppError} from "@/middleware/error-handler";
-import type {Subscription, SubscriptionInfo, SubscriptionPlan} from "@/types/subscription/subscription";
+import type {Subscription, SubscriptionInfo} from "@/types/subscription/subscription";
+import {planForAmount, SUBSCRIPTION_PLANS} from "@/services/subscription-plans";
 import {addDays} from "date-fns/addDays";
 
 export class SubscriptionService {
@@ -26,7 +27,7 @@ export class SubscriptionService {
       }
       throw new AppError(400, "Subscription already exists", "SUBSCRIPTION_EXISTS")
     } else {
-      const plan: SubscriptionPlan = subscription.paytrPaymentAmount > 200000 ? "yearly" : "monthly";
+      const plan = planForAmount(subscription.paytrPaymentAmount);
       const now = new Date();
 
       await this.subscriptionRepo.create({
@@ -35,7 +36,7 @@ export class SubscriptionService {
         paytrPaymentAmount: subscription.paytrPaymentAmount,
         plan,
         subscriptionStartDate: now,
-        subscriptionEndDate: addDays(now, plan === "yearly" ? 365 : 30),
+        subscriptionEndDate: addDays(now, SUBSCRIPTION_PLANS[plan].days),
         status: "active",
         createdAt: now,
       });

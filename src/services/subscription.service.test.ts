@@ -51,48 +51,33 @@ describe("SubscriptionService Unit Tests", () => {
       await subscriptionService.renewSubscription({
         companyId,
         paytrMerchantOid: "oid-dup",
-        paytrPaymentAmount: 180000,
+        paytrPaymentAmount: 90000,
       });
 
       expect(mockSubscriptionRepo.create).not.toHaveBeenCalled();
     });
 
-    it("should create monthly subscription (30 days) when amount <= 200000", async () => {
+    it.each([
+      ["monthly", 30, 90_000],
+      ["semiannual", 183, 432_000],
+      ["yearly", 365, 720_000],
+      // Eski fiyattan başlatılmış ödemeler
+      ["monthly", 30, 180_000],
+      ["yearly", 365, 1_800_000],
+    ])("creates a %s subscription (%i days) for %i kuruş", async (plan, days, amount) => {
       (mockSubscriptionRepo.findByCompanyId as any).mockResolvedValue(null);
       (mockSubscriptionRepo.create as any).mockResolvedValue(undefined);
 
       await subscriptionService.renewSubscription({
         companyId,
         paytrMerchantOid: "oid-1",
-        paytrPaymentAmount: 50000,
+        paytrPaymentAmount: amount,
       });
 
-      expect(mockSubscriptionRepo.create).toHaveBeenCalledWith(
-        expect.objectContaining({
-          companyId,
-          plan: "monthly",
-          status: "active",
-        })
-      );
-    });
-
-    it("should create yearly subscription (365 days) when amount > 200000", async () => {
-      (mockSubscriptionRepo.findByCompanyId as any).mockResolvedValue(null);
-      (mockSubscriptionRepo.create as any).mockResolvedValue(undefined);
-
-      await subscriptionService.renewSubscription({
-        companyId,
-        paytrMerchantOid: "oid-2",
-        paytrPaymentAmount: 250000,
-      });
-
-      expect(mockSubscriptionRepo.create).toHaveBeenCalledWith(
-        expect.objectContaining({
-          companyId,
-          plan: "yearly",
-          status: "active",
-        })
-      );
+      expect(mockSubscriptionRepo.create).toHaveBeenCalledTimes(1);
+      const created = (mockSubscriptionRepo.create as any).mock.calls[0][0] as Subscription;
+      expect(created).toMatchObject({companyId, plan, status: "active", paytrPaymentAmount: amount});
+      expect(created.subscriptionEndDate).toEqual(addDays(created.subscriptionStartDate, days));
     });
   });
 
