@@ -1,4 +1,7 @@
 import { describe, expect, it, mock, beforeEach, spyOn } from "bun:test";
+import { X509Certificate } from "node:crypto";
+import { rootCertificates } from "node:tls";
+import { TCMB_INTERMEDIATE_CA } from "@/config/tcmb-ca";
 import { CurrencyService } from "./currency.service";
 
 describe("CurrencyService Unit Tests", () => {
@@ -80,5 +83,25 @@ describe("CurrencyService Unit Tests", () => {
 
     const result = await currencyService.getCurrencyRates();
     expect(result.Tarih_Date.Currency[0]!.ForexSelling).toBe(34);
+  });
+
+  it("gives TCMB's missing intermediate certificate next to the root ones, with verification on", async () => {
+    const fetchSpy = spyOn(globalThis, "fetch").mockResolvedValue({ok: true, text: () => Promise.resolve(xml("34"))} as any);
+    fetchSpy.mockClear();
+    await currencyService.getCurrencyRates();
+
+    const tls = (fetchSpy.mock.calls[0]![1] as any).tls;
+    expect(tls.ca).toContain(TCMB_INTERMEDIATE_CA);
+    expect(tls.ca).toContain(rootCertificates[0]);
+    expect(tls.rejectUnauthorized).toBeUndefined();
+  });
+
+  it("ships an intermediate certificate that is signed by a trusted root", () => {
+    const intermediate = new X509Certificate(TCMB_INTERMEDIATE_CA);
+    const issuer = rootCertificates.map((pem) => new X509Certificate(pem)).find((root) => root.subject === intermediate.issuer);
+
+    expect(intermediate.subject).toContain("GeoTrust EV RSA CA G2");
+    expect(issuer).toBeDefined();
+    expect(intermediate.verify(issuer!.publicKey)).toBe(true);
   });
 });

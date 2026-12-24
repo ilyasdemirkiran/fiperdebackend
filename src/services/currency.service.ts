@@ -1,4 +1,5 @@
 import {XMLParser} from "fast-xml-parser";
+import {TCMB_CA} from "@/config/tcmb-ca";
 import type {TCMBXmlResponse} from "@/types/quotes/quote";
 import {logger} from "@/utils/logger";
 
@@ -51,7 +52,7 @@ export class CurrencyService {
   }
 
   private async fetchRates(): Promise<TCMBXmlResponse> {
-    const response = await fetch(TCMB_URL, {signal: AbortSignal.timeout(15_000)});
+    const response = await fetch(TCMB_URL, {signal: AbortSignal.timeout(15_000), tls: {ca: TCMB_CA}});
     if (response.ok === false) throw new Error(`TCMB HTTP ${response.status}`);
     const rawData: TCMBXmlResponse = parser.parse(await response.text());
     if (!Array.isArray(rawData?.Tarih_Date?.Currency)) throw new Error("TCMB yanıtında kur listesi yok");
