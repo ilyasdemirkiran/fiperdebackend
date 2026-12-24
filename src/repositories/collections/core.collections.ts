@@ -11,6 +11,7 @@ import type {VendorDocument} from "@/types/vendor/vendor_document";
 import type {VendorPriceRate} from "@/types/vendor/vendor_price_rate";
 import type {CompanyNoteDb} from "@/types/company/company_note";
 import type {UserCredentials} from "@/types/user/user_credentials";
+import type {CurrencyRatesDb} from "@/types/quotes/quote";
 
 export const CORE_COLLECTIONS = {
   companies: "companies",
@@ -19,6 +20,7 @@ export const CORE_COLLECTIONS = {
   userCredentials: "user_credentials",
   subscriptions: "subscriptions",
   companyNotes: "company_notes",
+  currencyRates: "currency_rates",
 
   vendors: {
     vendors: "vendors",
@@ -83,4 +85,8 @@ export function getProductCategoriesCollection(companyId: string): Collection<Pr
 
 export function getCompanyNotesCollection(): Collection<CompanyNoteDb> {
   return getCoreDatabase().collection<CompanyNoteDb>(CORE_COLLECTIONS.companyNotes);
+}
+
+export function getCurrencyRatesCollection(): Collection<CurrencyRatesDb> {
+  return getCoreDatabase().collection<CurrencyRatesDb>(CORE_COLLECTIONS.currencyRates);
 }

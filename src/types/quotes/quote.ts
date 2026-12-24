@@ -239,3 +239,10 @@ export interface TCMBXmlResponse {
     Currency: TCMBCurrency[];
   };
 }
+
+/** Son başarılı TCMB yanıtı; sunucu yeniden başlayıp TCMB'ye ulaşamazsa bu kayıt kullanılır */
+export interface CurrencyRatesDb {
+  _id: "tcmb";
+  rates: TCMBXmlResponse;
+  fetchedAt: Date;
+}
