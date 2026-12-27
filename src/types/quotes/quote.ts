@@ -11,6 +11,9 @@ export type QuoteStatus = z.infer<typeof quoteStatusSchema>;
 export const MAX_ITEM_QUANTITY = 100_000;
 const maxQuantityMessage = "Miktar en fazla 100.000 olabilir";
 
+/** Birim fiyat: eksi olamaz; üst sınır yanlış yazılan sayılar toplamları bozmasın diye */
+const priceSchema = z.number().min(0, "Fiyat eksi olamaz").max(1_000_000_000, "Fiyat en fazla 1.000.000.000 olabilir");
+
 export const quoteItemDiscountTypeSchema = z.enum(["percentage", "amount"]);
 export type QuoteItemDiscountType = z.infer<typeof quoteItemDiscountTypeSchema>;
 
@@ -106,7 +109,9 @@ export const quoteSchema = z.object({
   total: z.number().default(0), // KDV hariç ara toplam (satır indirimleri düşülmüş)
   totalVat: z.number().default(0).optional(), // Teklif indirimi sonrası KDV
   totalWithVat: z.number().default(0).optional(), // Ödenecek genel toplam = totalAfterDiscount + totalVat
-  discountPercent: z.number().min(0).max(100).default(0),
+  discountPercent: z.number().min(0).max(100).default(0), // Tutar olarak girilen indirimde güncel toplamdaki karşılığı
+  /** Sepet indirimi tutar olarak girildiyse o tutar (teklif para birimi, KDV dahil): ürünler değişince sabit kalır */
+  discountFixedAmount: z.number().min(0).nullish(),
   discountAmount: z.number().default(0).optional(), // Sepet indiriminin KDV hariç kısmı
   totalAfterDiscount: z.number().default(0), // KDV hariç, teklif indirimi düşülmüş
   vatBeforeDiscount: z.number().optional(), // Sepet indiriminden önceki KDV
@@ -120,9 +125,13 @@ export const quoteSchema = z.object({
 export type Quote = z.infer<typeof quoteSchema>;
 
 // Input schemas
+/** 1 birimin teklif para birimindeki karşılığı: 0 ve eksi kur olmaz */
+const conversionRateSchema = z.number().positive("Kur 0'dan büyük olmalı").max(1_000_000, "Kur en fazla 1.000.000 olabilir");
+const conversionsInputSchema = z.record(currencySchema, conversionRateSchema).default({ TRY: 1, USD: 1, EUR: 1 });
+
 export const createQuoteSchema = z.object({
   currency: currencySchema,
-  conversions: quoteConversionSchema
+  conversions: conversionsInputSchema
 });
 
 export const updateQuoteCustomerSchema = z.object({
@@ -134,21 +143,19 @@ export const updateQuoteCustomerSchema = z.object({
   }).optional(),
 });
 
-export const updateQuoteConversionsSchema = z.record(currencySchema, z.number()).default({
-  EUR: 1.00,
-  USD: 1.00,
-  TRY: 1.00,
-});
+export const updateQuoteConversionsSchema = conversionsInputSchema;
+
+const roomNameSchema = z.string().trim().min(1, "Oda adı boş olamaz").max(100, "Oda adı en fazla 100 karakter olabilir");
 
 export const addRoomSchema = z.object({
-  name: z.string().min(1),
+  name: roomNameSchema,
 });
 
 export const addItemsToRoomSchema = z.object({
   items: z.array(z.object({
     productId: z.string(),
     quantity: z.number().min(0).max(MAX_ITEM_QUANTITY, maxQuantityMessage).default(0),
-    customPrice: z.number().optional(), // If provided, overrides catalog price
+    customPrice: priceSchema.optional(), // If provided, overrides catalog price
     discountType: quoteItemDiscountTypeSchema.optional(),
     discountValue: z.number().min(0).optional(),
     description: z.string().max(300, "Açıklama en fazla 300 karakter olabilir").optional(),
@@ -159,7 +166,7 @@ export const addItemsToRoomSchema = z.object({
 export const updateQuoteItemSchema = z.object({
   quantity: z.number().positive().max(MAX_ITEM_QUANTITY, maxQuantityMessage).optional(),
   measure: quoteItemMeasureSchema.nullable().optional(), // null: adede dön
-  customPrice: z.number().optional(),
+  customPrice: priceSchema.optional(),
   discountType: quoteItemDiscountTypeSchema.nullable().optional(),
   discountValue: z.number().min(0).nullable().optional(),
   description: z.string().max(300, "Açıklama en fazla 300 karakter olabilir").nullable().optional(),
@@ -167,16 +174,16 @@ export const updateQuoteItemSchema = z.object({
 });
 
 export const updateRoomNameSchema = z.object({
-  name: z.string().min(1),
+  name: roomNameSchema,
 });
 
 export const addCustomItemSchema = z.object({
-  name: z.string().min(1),
+  name: z.string().trim().min(1).max(300),
   quantity: z.number().min(0).max(MAX_ITEM_QUANTITY, maxQuantityMessage).default(0),
   measure: quoteItemMeasureSchema.optional(), // Verilirse quantity ondan hesaplanır
   /** Ürün grubu: katalog ürünü gibi grubun birimi (`unitHint`) ve en az ölçüsü (`minSize`) satıra kopyalanır */
   categoryId: z.string().min(1).max(100).optional(),
-  unitPrice: z.number(),
+  unitPrice: priceSchema,
   currency: currencySchema,
   discountType: quoteItemDiscountTypeSchema.optional(),
   discountValue: z.number().min(0).optional(),
@@ -199,9 +206,11 @@ export const updateItemVatSchema = z.object({
   message: "vatRate veya kdvRate belirtilmelidir",
 });
 
-export const updateDiscountPercentSchema = z.object({
-  discountPercent: z.number().min(0).max(100),
-});
+/** Yüzde ya da tutar (teklif para birimi, KDV dahil toplamdan). Eski uygulama yalnızca yüzde gönderir; 0 indirimi kaldırır */
+export const updateDiscountSchema = z.union([
+  z.object({ discountFixedAmount: z.number().min(0).max(1_000_000_000_000) }),
+  z.object({ discountPercent: z.number().min(0).max(100) }),
+]);
 
 export type CreateQuoteInput = z.infer<typeof createQuoteSchema>;
 export type UpdateQuoteCustomerInput = z.infer<typeof updateQuoteCustomerSchema>;
@@ -214,7 +223,7 @@ export type AddCustomItemInput = z.infer<typeof addCustomItemSchema>;
 export type UpdateItemPublicNameInput = z.infer<typeof updateItemPublicNameSchema>;
 export type UpdateItemDescriptionInput = z.infer<typeof updateItemDescriptionSchema>;
 export type UpdateItemVatInput = z.infer<typeof updateItemVatSchema>;
-export type UpdateDiscountPercentInput = z.infer<typeof updateDiscountPercentSchema>;
+export type UpdateDiscountInput = z.infer<typeof updateDiscountSchema>;
 
 export interface TCMBCurrency {
   "@_CrossOrder": string | number;

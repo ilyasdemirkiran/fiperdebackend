@@ -12,7 +12,7 @@ import {
   type Quote,
   type QuoteItemLabel,
   type TCMBXmlResponse,
-  updateDiscountPercentSchema,
+  updateDiscountSchema,
   updateItemDescriptionSchema,
   updateItemPublicNameSchema,
   updateItemVatSchema,
@@ -39,6 +39,13 @@ function getService(): QuoteService {
 quoteRoutes.use("*", authMiddleware, requireCompany);
 // Aynı kayda eşzamanlı yazmalar birbirini silmesin
 quoteRoutes.use("/:id/*", serializeWrites("quote", "id"));
+
+// Çalışan başkasının teklifine bağlantıyla da ulaşamaz ("/labels", "/stats" gibi sabit yollar teklif kimliği değildir)
+quoteRoutes.use("/:id/*", async (c, next) => {
+  const user = c.get("user");
+  await getService().ensureAccess(user.companyId!, c.req.param("id"), user._id!, user.role);
+  await next();
+});
 
 // ─── Static routes (MUST come before /:id) ──────────────────────────────────
 
@@ -81,11 +88,11 @@ quoteRoutes.get("/currency/rates", async (c) => {
 // ─── Labels (static path, must come before /:id) ────────────────────────────
 
 const createQuoteItemLabelSchema = z.object({
-  name: z.string().min(1, "Label name cannot be empty"),
+  name: z.string().trim().min(1, "Label name cannot be empty").max(100, "Label name is too long"),
 });
 
 const updateQuoteItemLabelSchema = z.object({
-  name: z.string().min(1, "Label name cannot be empty"),
+  name: z.string().trim().min(1, "Label name cannot be empty").max(100, "Label name is too long"),
 });
 
 // POST /api/quotes/labels - Create quote item label
@@ -168,14 +175,14 @@ quoteRoutes.patch("/:id/conversions", async (c) => {
   return c.json(successResponse<Quote>(quote));
 });
 
-// PATCH /api/quotes/:id/discount - Update discount percent
+// PATCH /api/quotes/:id/discount - Sepet indirimi (yüzde ya da tutar)
 quoteRoutes.patch("/:id/discount", async (c) => {
   const user = c.get("user");
   const id = c.req.param("id");
   const body = await c.req.json();
-  const { discountPercent } = updateDiscountPercentSchema.parse(body);
+  const input = updateDiscountSchema.parse(body);
 
-  const quote = await getService().updateDiscountPercent(user.companyId!, id, discountPercent);
+  const quote = await getService().updateDiscount(user.companyId!, id, input);
   return c.json(successResponse<Quote>(quote));
 });
 

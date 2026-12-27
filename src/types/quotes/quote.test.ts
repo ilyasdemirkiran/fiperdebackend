@@ -4,6 +4,9 @@ import {
   addItemsToRoomSchema,
   MAX_ITEM_QUANTITY,
   quoteItemSchema,
+  addRoomSchema,
+  updateDiscountSchema,
+  updateQuoteConversionsSchema,
   updateQuoteItemSchema,
 } from "./quote";
 
@@ -170,5 +173,31 @@ describe("Quote Item Quantity Limit", () => {
     expect(
       addCustomItemSchema.safeParse({ name: "Tül", quantity: 1e12, unitPrice: 10, currency: "TRY" }).success,
     ).toBe(false);
+  });
+});
+
+describe("Input limits", () => {
+  const custom = (unitPrice: number) =>
+    addCustomItemSchema.safeParse({ name: "Tül", quantity: 1, unitPrice, currency: "TRY" }).success;
+
+  test("rejects negative and absurd prices", () => {
+    expect([-1, 1e15].map(custom)).toEqual([false, false]);
+    expect([0, 1250.5].map(custom)).toEqual([true, true]);
+  });
+
+  test("rejects zero and negative rates", () => {
+    const rate = (USD: number) => updateQuoteConversionsSchema.safeParse({ TRY: 1, USD, EUR: 50 }).success;
+    expect([0, -5, 40].map(rate)).toEqual([false, false, true]);
+  });
+
+  test("trims room names and rejects blank or long ones", () => {
+    expect(addRoomSchema.parse({ name: "  Salon " }).name).toBe("Salon");
+    expect(["   ", "a".repeat(101)].map((name) => addRoomSchema.safeParse({ name }).success)).toEqual([false, false]);
+  });
+
+  test("accepts a discount as an amount or, from older apps, as a percent", () => {
+    expect(updateDiscountSchema.parse({ discountFixedAmount: 100 })).toEqual({ discountFixedAmount: 100 });
+    expect(updateDiscountSchema.parse({ discountPercent: 0 })).toEqual({ discountPercent: 0 });
+    expect(updateDiscountSchema.safeParse({ discountPercent: 101 }).success).toBe(false);
   });
 });

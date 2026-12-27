@@ -754,7 +754,7 @@ export class ManagementService {
       dailyActivity: {
         ...dailyActivity,
         // Teklif toplamları teklif ekranlarıyla aynı kuralla (computeQuoteSummary) döner
-        quotes: dailyActivity.quotes.map((q) => ({ ...q, ...computeQuoteSummary(q.rooms, q.discountPercent) })),
+        quotes: dailyActivity.quotes.map((q) => ({ ...q, ...computeQuoteSummary(q.rooms, q.discountPercent, q.discountFixedAmount) })),
       },
     };
   }

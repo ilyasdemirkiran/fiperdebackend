@@ -21,6 +21,7 @@ describe("computeQuoteSummary", () => {
   it("returns plain totals without discount or VAT", () => {
     const s = computeQuoteSummary([room(item(100), item(50))], 0);
     expect(s).toEqual({
+      discountPercent: 0,
       total: 150,
       vatBeforeDiscount: 0,
       totalBeforeDiscount: 150,
@@ -59,6 +60,16 @@ describe("computeQuoteSummary", () => {
     // Gösterilen sayılar kendi içinde toplanabilir olmalı
     expect(Math.round((s.total - s.discountAmount) * 100) / 100).toBe(s.totalAfterDiscount);
     expect(Math.round((s.totalAfterDiscount + s.totalVat) * 100) / 100).toBe(s.totalWithVat);
+  });
+
+  it("keeps a fixed amount when the total changes and never goes below zero", () => {
+    const small = computeQuoteSummary([room(item(1000, 20))], 0, 100);
+    expect(small).toMatchObject({ cartDiscountAmount: 100, totalWithVat: 1100 });
+    const grown = computeQuoteSummary([room(item(1000, 20), item(5000, 20))], small.discountPercent, 100);
+    expect(grown).toMatchObject({ cartDiscountAmount: 100, totalWithVat: 7100 });
+    expect(grown.discountPercent).toBeCloseTo((100 / 7200) * 100, 8);
+    expect(computeQuoteSummary([room(item(50))], 0, 100)).toMatchObject({ cartDiscountAmount: 50, totalWithVat: 0, discountPercent: 100 });
+    expect(computeQuoteSummary([], 0, 100)).toMatchObject({ cartDiscountAmount: 0, totalWithVat: 0, discountPercent: 0 });
   });
 
   it("deducts exactly the entered amount from the total including VAT", () => {

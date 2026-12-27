@@ -674,8 +674,8 @@ describe("QuoteService Unit Tests", () => {
       (mockLabelRepo.update as any).mockResolvedValue({ id: "label-1", name: "Güneşlik" });
       (mockLabelRepo.delete as any).mockResolvedValue(undefined);
 
-      const created = await quoteService.addQuoteItemLabel(companyId, "Tül");
-      expect(created.name).toBe("Tül");
+      const created = await quoteService.addQuoteItemLabel(companyId, "Fon");
+      expect(created.name).toBe("Fon");
 
       const list = await quoteService.listQuoteItemLabels(companyId);
       expect(list.length).toBe(1);
@@ -684,6 +684,59 @@ describe("QuoteService Unit Tests", () => {
       expect(updated.name).toBe("Güneşlik");
 
       await expect(quoteService.deleteQuoteItemLabel(companyId, "label-1")).resolves.toBeUndefined();
+    });
+  });
+
+  describe("Guards", () => {
+    const draft = (overrides: object = {}) => ({
+      _id: quoteId, creatorId: "user-1", status: "draft", currency: "TRY", conversions: { TRY: 1, USD: 40, EUR: 50 },
+      rooms: [{ id: "r1", name: "Salon", items: [{ id: "i1", name: "Tül", quantity: 1, unitPrice: 100, originalCurrency: "TRY", convertedUnitPrice: 100, totalPrice: 100 }] }],
+      total: 100, discountPercent: 0, ...overrides,
+    });
+    const reason = (promise: Promise<unknown>) => promise.then(() => "ok", (e) => e.code);
+    const useQuote = (quote: any) => {
+      (mockQuoteRepo.findById as any).mockResolvedValue(quote);
+      (mockQuoteRepo.update as any).mockImplementation(async (_c: string, _i: string, u: any) => Object.assign(quote, u));
+      return quote;
+    };
+
+    it("lets an employee reach only their own quotes, admins all", async () => {
+      const id = new ObjectId().toHexString();
+      useQuote(draft());
+      expect(await reason(quoteService.ensureAccess(companyId, id, "user-2", "user"))).toBe("QUOTE_FORBIDDEN");
+      expect(await reason(quoteService.ensureAccess(companyId, id, "user-1", "user"))).toBe("ok");
+      expect(await reason(quoteService.ensureAccess(companyId, id, "user-2", "admin"))).toBe("ok");
+    });
+
+    it("rejects duplicate label names ignoring case, but lets a label keep its own", async () => {
+      (mockLabelRepo.findAll as any).mockResolvedValue([{ id: "l1", name: "İnce Tül" }, { id: "l2", name: "Fon" }]);
+      (mockLabelRepo.update as any).mockResolvedValue({ id: "l1", name: "ince tül" });
+      expect(await reason(quoteService.addQuoteItemLabel(companyId, " ince tül "))).toBe("LABEL_EXISTS");
+      expect(await reason(quoteService.updateQuoteItemLabel(companyId, "l2", "İNCE TÜL"))).toBe("LABEL_EXISTS");
+      expect(await reason(quoteService.updateQuoteItemLabel(companyId, "l1", "ince tül"))).toBe("ok");
+    });
+
+    it("rejects row discounts above 100% or the unit price, and unknown items", async () => {
+      useQuote(draft());
+      const discount = (discountType: "percentage" | "amount", discountValue: number) =>
+        reason(quoteService.updateItem(companyId, quoteId, "r1", "i1", { discountType, discountValue }));
+      expect(await discount("percentage", 150)).toBe("INVALID_DISCOUNT");
+      expect(await discount("amount", 101)).toBe("INVALID_DISCOUNT");
+      expect(await discount("amount", 100)).toBe("ok");
+      expect(await reason(quoteService.removeItem(companyId, quoteId, "r1", "nope"))).toBe("ITEM_NOT_FOUND");
+    });
+
+    it("rounds row totals to kuruş", async () => {
+      const quote = useQuote(draft());
+      await quoteService.updateItem(companyId, quoteId, "r1", "i1", { quantity: 2.625, customPrice: 227.285 });
+      expect(quote.rooms[0].items[0].totalPrice).toBe(596.62);
+    });
+
+    it("keeps values when the quote currency changes", async () => {
+      const quote = useQuote(draft({ discountFixedAmount: 20 }));
+      await quoteService.updateQuoteCurrency(companyId, quoteId, "USD");
+      expect(quote.conversions).toEqual({ TRY: 1 / 40, USD: 1, EUR: 50 / 40 });
+      expect(quote).toMatchObject({ total: 2.5, discountFixedAmount: 0.5, totalWithVat: 2 });
     });
   });
 

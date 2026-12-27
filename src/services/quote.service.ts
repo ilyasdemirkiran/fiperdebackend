@@ -16,7 +16,8 @@ import {
   type QuoteItemMinSize,
   type QuoteItemUnitHint,
   MAX_ITEM_QUANTITY,
-  type QuoteItemLabel
+  type QuoteItemLabel,
+  type UpdateDiscountInput
 } from "@/types/quotes/quote";
 import { AppError } from "@/middleware/error-handler";
 import type { UserRole } from "@/types/user/fi_user";
@@ -86,13 +87,22 @@ export class QuoteService {
     return this.withSummary(quote);
   }
 
+  /** listQuotes ile aynı görünürlük kuralı: çalışan yalnızca kendi teklifini açar, düzenler ve sonuçlandırır */
+  async ensureAccess(companyId: string, id: string, userId: string, role: string): Promise<void> {
+    if (role === "admin" || role === "sudo" || !ObjectId.isValid(id)) return;
+    const quote = await this.repository.findById(companyId, id);
+    if (quote && String(quote.creatorId) !== String(userId)) {
+      throw new AppError(403, "You can only access your own quotes", "QUOTE_FORBIDDEN");
+    }
+  }
+
   /**
    * Okunan teklifin toplamlarını her zaman güncel kuralla döndürür; eski kayıtlarda
    * (KDV'nin indirimden önce hesaplandığı ya da discountAmount'un olmadığı) da
    * istemci tutarlı sayılar görür.
    */
   private withSummary(quote: Quote): Quote {
-    return { ...quote, ...computeQuoteSummary(quote.rooms, quote.discountPercent) };
+    return { ...quote, ...computeQuoteSummary(quote.rooms, quote.discountPercent, quote.discountFixedAmount) };
   }
 
   async updateQuoteCustomer(
@@ -135,12 +145,19 @@ export class QuoteService {
     const quote = await this.getQuote(companyId, id);
     this.ensureEditable(quote);
 
-    // If currency changes, we need to reset conversions or keep only the new base as 1
-    const conversions = { [currency]: 1 };
+    // Kurlar yeni para birimine çevrilir (1 USD = 42 ₺ → 1 ₺ = 1/42 USD): ürünlerin değeri değişmez
+    const base = quote.conversions[currency];
+    if (!base || base <= 0) {
+      throw new AppError(400, `Conversion rate for ${currency} is not defined in this quote.`, "CONVERSION_MISSING");
+    }
+    const conversions = Object.fromEntries(
+      Object.entries(quote.conversions).map(([code, rate]) => [code, code === currency ? 1 : rate / base])
+    );
 
-    const updated = await this.repository.update(companyId, id, {
+    await this.repository.update(companyId, id, {
       currency,
       conversions: conversions as any,
+      ...(quote.discountFixedAmount && { discountFixedAmount: Math.round((quote.discountFixedAmount / base) * 100) / 100 }),
     });
 
     return await this.recalculateQuoteTotal(companyId, id);
@@ -256,6 +273,7 @@ export class QuoteService {
       }
 
       const unitPrice = input.customPrice ?? product.salePrice ?? product.price;
+      this.ensureValidDiscount(input.discountType, input.discountValue, unitPrice);
       const convertedUnitPrice = unitPrice * conversionRate;
       // Toplu girilen KDV > ürünün KDV'si > tedarikçinin KDV'si > firmanın varsayılan KDV'si
       const vatRate =
@@ -356,6 +374,7 @@ export class QuoteService {
     const unitHint = input.measure ? undefined : this.unitHintOf(category);
     const minSize = this.minSizeOf(category);
     const quantity = input.measure ? this.quantityOf(input.measure, minSize) : input.quantity;
+    this.ensureValidDiscount(input.discountType, input.discountValue, input.unitPrice);
     const convertedUnitPrice = input.unitPrice * conversionRate;
     // KDV seçilmediyse (hızlı teklif, ilk teklif, boş bırakılan alan) firmanın varsayılan KDV'si
     const vatRate = input.vatRate ?? (await this.companyDefaultVat(companyId));
@@ -421,6 +440,14 @@ export class QuoteService {
     return updated!;
   }
 
+  /** Satır indirimi %100'ü ya da birim fiyatı aşamaz */
+  private ensureValidDiscount(type: "percentage" | "amount" | null | undefined, value: number | null | undefined, unitPrice: number) {
+    if (!type || !value) return;
+    if (value > (type === "percentage" ? 100 : unitPrice)) {
+      throw new AppError(400, "Discount cannot exceed the price", "INVALID_DISCOUNT");
+    }
+  }
+
   private calculateItemTotals(
     quantity: number,
     convertedUnitPrice: number,
@@ -445,7 +472,8 @@ export class QuoteService {
       }
     }
 
-    const totalPrice = Math.max(0, rawTotal - discountAmount);
+    // Kuruşa yuvarlanır: ekranda görünen satırlar elle toplanınca ara toplam çıksın
+    const totalPrice = Math.round(Math.max(0, rawTotal - discountAmount) * 100) / 100;
     const effectiveVatRate = vatRate !== undefined && vatRate !== null && vatRate >= 0 ? vatRate : undefined;
     const vatAmount = effectiveVatRate !== undefined
       ? Math.round((totalPrice * (effectiveVatRate / 100)) * 100) / 100
@@ -513,6 +541,11 @@ export class QuoteService {
     }
     if (updates.vatRate !== undefined) {
       item.vatRate = updates.vatRate === null ? undefined : updates.vatRate;
+    }
+
+    // Yalnızca indirim değiştirilirken: fiyatı düşürülen eski satır hata vermesin (hesapta zaten sınırlanır)
+    if (updates.discountType !== undefined || updates.discountValue !== undefined) {
+      this.ensureValidDiscount(item.discountType, item.discountValue, item.unitPrice);
     }
 
     // If discountType is cleared or discountValue is cleared/0, reset them
@@ -679,6 +712,10 @@ export class QuoteService {
       throw new AppError(404, "Room not found", "ROOM_NOT_FOUND");
     }
 
+    if (!room.items.some(i => i.id === itemId)) {
+      throw new AppError(404, "Item not found", "ITEM_NOT_FOUND");
+    }
+
     room.items = room.items.filter(i => i.id !== itemId);
 
     await this.repository.update(companyId, id, { rooms: quote.rooms });
@@ -787,7 +824,7 @@ export class QuoteService {
 
     const updated = await this.repository.update(companyId, id, {
       rooms: quote.rooms,
-      ...computeQuoteSummary(quote.rooms, quote.discountPercent),
+      ...computeQuoteSummary(quote.rooms, quote.discountPercent, quote.discountFixedAmount),
     });
 
     return updated!;
@@ -806,7 +843,7 @@ export class QuoteService {
     }
   }
 
-  async updateDiscountPercent(companyId: string, id: string, discountPercent: number): Promise<Quote> {
+  async updateDiscount(companyId: string, id: string, input: UpdateDiscountInput): Promise<Quote> {
     const mongoClient = getClient();
     const session = mongoClient.startSession();
 
@@ -821,14 +858,18 @@ export class QuoteService {
 
         this.ensureEditable(quote);
 
-        if (quote.total === 0) {
+        const fixedAmount = "discountFixedAmount" in input ? input.discountFixedAmount : null;
+        const percent = "discountPercent" in input ? input.discountPercent : 0;
+
+        // Ürünsüz teklife indirim eklenemez ama var olan her zaman kaldırılabilir
+        if (quote.total === 0 && (fixedAmount || percent)) {
           throw new AppError(400, "Cannot apply discount to a quote with zero total.", "ZERO_TOTAL");
         }
 
         result = await this.repository.update(
           companyId,
           id,
-          { discountPercent, ...computeQuoteSummary(quote.rooms, discountPercent) },
+          { discountFixedAmount: fixedAmount || null, ...computeQuoteSummary(quote.rooms, percent, fixedAmount) },
           session
         );
       });
@@ -840,7 +881,17 @@ export class QuoteService {
   }
 
   // Quote Item Label Methods
+  /** Aynı ad (büyük/küçük harf farkı dahil) ikinci kez eklenemez */
+  private async ensureLabelNameFree(companyId: string, name: string, exceptId?: string): Promise<void> {
+    const key = (value: string) => value.trim().toLocaleLowerCase("tr-TR");
+    const labels = (await this.quoteItemLabelRepository.findAll(companyId)) ?? [];
+    if (labels.some((label) => label.id !== exceptId && key(label.name) === key(name))) {
+      throw new AppError(409, "Label already exists", "LABEL_EXISTS");
+    }
+  }
+
   async addQuoteItemLabel(companyId: string, name: string): Promise<QuoteItemLabel> {
+    await this.ensureLabelNameFree(companyId, name);
     const quoteItemLabel = {
       id: new ObjectId().toHexString(),
       name,
@@ -855,6 +906,7 @@ export class QuoteService {
   }
 
   async updateQuoteItemLabel(companyId: string, id: string, name: string): Promise<QuoteItemLabel> {
+    await this.ensureLabelNameFree(companyId, name, id);
     const quoteItemLabel = await this.quoteItemLabelRepository.update(companyId, { id, name });
     return quoteItemLabel!;
   }
