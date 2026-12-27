@@ -735,6 +735,11 @@ export class QuoteService {
       throw new AppError(400, "Quote must have at least one room with at least one product.", "VALIDATION_ERROR");
     }
 
+    // Birimi m² / metre olup ölçüsü girilmemiş satırın fiyatı 1 birimdir; gerçek tutar değildir
+    if (quote.rooms.some((r) => r.items.some((i) => i.unitHint && !i.measure))) {
+      throw new AppError(400, "Every measured product needs its measurements.", "MEASURE_MISSING");
+    }
+
     if (quote.total <= 0) {
       throw new AppError(400, "Quote total must be greater than 0.", "VALIDATION_ERROR");
     }

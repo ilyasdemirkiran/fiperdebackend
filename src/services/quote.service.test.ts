@@ -646,6 +646,22 @@ describe("QuoteService Unit Tests", () => {
       );
     });
 
+    it("should not submit while a measured product has no measurements", async () => {
+      const item = { id: "i1", quantity: 1, totalPrice: 100 };
+      const quote = (extra: object) => ({
+        status: "draft",
+        customerId: new ObjectId(),
+        rooms: [{ id: "r1", items: [{ ...item, ...extra }] }],
+        total: 100,
+      });
+      (mockQuoteRepo.findById as any).mockResolvedValue(quote({ unitHint: { unit: "m2" } }));
+      expect(quoteService.submitForApproval(companyId, quoteId)).rejects.toMatchObject({ statusCode: 400, code: "MEASURE_MISSING" });
+
+      (mockQuoteRepo.findById as any).mockResolvedValue(quote({ measure: { unit: "m2", width: 120, height: 240, count: 1 } }));
+      (mockQuoteRepo.update as any).mockResolvedValue({ status: "sent_for_approval" });
+      expect((await quoteService.submitForApproval(companyId, quoteId)).status).toBe("sent_for_approval");
+    });
+
     it("should allow approving only quotes in 'sent_for_approval' status", async () => {
       (mockQuoteRepo.findById as any).mockResolvedValue({
         status: "draft", // not sent_for_approval
