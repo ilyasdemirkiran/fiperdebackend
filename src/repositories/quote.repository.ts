@@ -2,7 +2,7 @@ import {ClientSession, Collection, ObjectId} from "mongodb";
 import type {Quote} from "@/types/quotes/quote";
 import {logger} from "@/utils/logger";
 import {Timestamp} from "firebase-admin/firestore";
-import {getQuotesCollection} from "@/repositories/collections/quote.collections";
+import {getCountersCollection, getQuotesCollection} from "@/repositories/collections/quote.collections";
 
 export class QuoteRepository {
   private getCollection(companyId: string): Collection<Quote> {
@@ -115,13 +115,33 @@ export class QuoteRepository {
     }
   }
 
+  /** Tekliflerdeki en büyük sıra numarası ("QT-2026-0042" → 42); sayaç bunun gerisinde kalamaz */
+  private async maxQuoteSequence(companyId: string): Promise<number> {
+    const quotes = await this.getCollection(companyId)
+      .find({}, {projection: {quoteNumber: 1}})
+      .toArray();
+    return quotes.reduce((max, q) => Math.max(max, Number(/(\d+)$/.exec(q.quoteNumber ?? "")?.[1] ?? 0)), 0);
+  }
+
+  /**
+   * Sıradaki teklif numarası. Teklif sayısından üretilmez: silinen teklifin numarası yeniden verilmesin.
+   * Sayaç tek işlemde artar, aynı anda açılan iki teklif aynı numarayı alamaz.
+   */
   async getNextQuoteNumber(companyId: string): Promise<string> {
     try {
-      const collection = this.getCollection(companyId);
-      const count = await collection.countDocuments();
-      const nextNumber = (count + 1).toString().padStart(4, "0");
-      const year = new Date().getFullYear();
-      return `QT-${year}-${nextNumber}`;
+      const existing = await this.maxQuoteSequence(companyId);
+      const next = () =>
+        getCountersCollection(companyId).findOneAndUpdate(
+          {_id: "quote"},
+          [{$set: {seq: {$add: [{$max: [{$ifNull: ["$seq", 0]}, existing]}, 1]}}}],
+          {upsert: true, returnDocument: "after"}
+        );
+      // Firmanın ilk iki teklifi aynı anda açılırsa iki upsert çakışabilir; ikinci deneme var olan sayacı artırır
+      const counter = await next().catch((error) => {
+        if (error?.code === 11000) return next();
+        throw error;
+      });
+      return `QT-${new Date().getFullYear()}-${String(counter!.seq).padStart(4, "0")}`;
     } catch (error) {
       logger.error("Failed to get next quote number", error);
       throw error;
