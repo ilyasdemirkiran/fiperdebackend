@@ -190,8 +190,11 @@ export class ProductService {
   async updateProduct(
     companyId: string,
     id: string,
-    { code, categoryId, salePrice, vatRate, ...updates }: Partial<Pick<Product, "name" | "price" | "currency" | "description">> & {
-      vendorId?: string | ObjectId;
+    { code, categoryId, salePrice, vatRate, vendorId, description, ...updates }: Partial<Pick<Product, "name" | "price" | "currency">> & {
+      /** null / boş: tedarikçiden çıkar; alan yoksa tedarikçi değişmez */
+      vendorId?: string | ObjectId | null;
+      /** null / boş: açıklamayı sil; alan yoksa açıklama değişmez */
+      description?: string | null;
       /** null / boş: kodu sil; alan yoksa kod değişmez */
       code?: string | null;
       /** null / boş: gruptan çıkar; alan yoksa grup değişmez (grubu bilmeyen eski uygulama) */
@@ -207,8 +210,8 @@ export class ProductService {
     }
 
     let vendorName: string | undefined;
-    if (updates.vendorId) {
-      const vendor = await this.vendorRepository.findById(updates.vendorId.toString(), companyId);
+    if (vendorId) {
+      const vendor = await this.vendorRepository.findById(vendorId.toString(), companyId);
       if (!vendor) {
         throw new AppError(404, "Vendor not found", "VENDOR_NOT_FOUND");
       }
@@ -220,6 +223,7 @@ export class ProductService {
     const updatePayload: any = {
       ...updates,
       ...(code && { code }),
+      ...(description && { description }),
       ...(categoryId && { categoryId }),
       ...(salePrice != null && { salePrice }),
       ...(vatRate != null && { vatRate }),
@@ -227,12 +231,15 @@ export class ProductService {
     };
     const unset: (keyof Product)[] = [];
     if (code !== undefined && !code) unset.push("code");
+    if (description !== undefined && !description) unset.push("description");
     if (categoryId !== undefined && !categoryId) unset.push("categoryId");
     if (salePrice === null) unset.push("salePrice");
     if (vatRate === null) unset.push("vatRate");
-    if (updates.vendorId) {
-      updatePayload.vendorId = new ObjectId(updates.vendorId.toString());
+    if (vendorId) {
+      updatePayload.vendorId = new ObjectId(vendorId.toString());
       updatePayload.vendorName = vendorName;
+    } else if (vendorId !== undefined) {
+      unset.push("vendorId", "vendorName");
     }
 
     const updated = await this.repository.update(id, updatePayload, companyId, unset);

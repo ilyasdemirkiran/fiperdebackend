@@ -209,6 +209,37 @@ describe("ProductService Unit Tests", () => {
     });
   });
 
+  describe("clearing the vendor and the description on update", () => {
+    beforeEach(() => {
+      (mockProductRepo.exists as any).mockResolvedValue(true);
+      (mockProductRepo.update as any).mockImplementation(async (_id: string, u: any) => u);
+    });
+    const lastCall = () => (mockProductRepo.update as any).mock.lastCall;
+
+    it("removes them when null or empty is sent", async () => {
+      await productService.updateProduct(companyId, productId, { vendorId: null, description: null });
+      expect(lastCall()[1]).not.toHaveProperty("vendorId");
+      expect(lastCall()[1]).not.toHaveProperty("description");
+      expect(lastCall()[3]).toEqual(["description", "vendorId", "vendorName"]);
+
+      await productService.updateProduct(companyId, productId, { vendorId: "", description: "" });
+      expect(lastCall()[3]).toEqual(["description", "vendorId", "vendorName"]);
+    });
+
+    it("leaves them alone when they are not sent (older app versions)", async () => {
+      await productService.updateProduct(companyId, productId, { name: "Yeni" });
+      expect(lastCall()[1]).not.toHaveProperty("vendorId");
+      expect(lastCall()[1]).not.toHaveProperty("description");
+      expect(lastCall()[3]).toEqual([]);
+    });
+
+    it("saves a new description", async () => {
+      await productService.updateProduct(companyId, productId, { description: "Kırışmaz" });
+      expect(lastCall()[1]).toMatchObject({ description: "Kırışmaz" });
+      expect(lastCall()[3]).toEqual([]);
+    });
+  });
+
   describe("list endpoints (compact rows)", () => {
     const vendorObjectId = new ObjectId(vendorId);
     const otherVendorId = new ObjectId();

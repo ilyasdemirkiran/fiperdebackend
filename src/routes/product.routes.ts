@@ -26,7 +26,7 @@ productRoutes.use("*", authMiddleware, requireCompany);
 
 // Input schemas
 export const createProductSchema = z.object({
-  name: z.string().min(2, "En az 2 karakter gereklidir.").max(100),
+  name: z.string().trim().min(2, "En az 2 karakter gereklidir.").max(100),
   /** Ürün kodu, isteğe bağlı. Boş / null → null: oluştururken kodsuz, güncellerken kodu siler; alan yoksa kod değişmez */
   code: z
     .string()
@@ -43,18 +43,24 @@ export const createProductSchema = z.object({
   vatRate: vatRateSchema.nullish(),
   vendorId: z
     .string()
-    .optional()
-    .transform((val) => (val && val.trim() !== "" ? val : undefined)),
+    .nullish()
+    .transform((val) => val?.trim() || undefined),
   description: z
     .string()
     .max(1000)
-    .optional()
-    .transform((val) => (val && val.trim() !== "" ? val : undefined)),
+    .nullish()
+    .transform((val) => val?.trim() || undefined),
   /** Ürün grubu; null / boş: grupsuz */
   categoryId: z.string().max(50).nullish(),
 });
 
-const updateProductSchema = createProductSchema.partial();
+/** Güncellemede boş / null tedarikçi ve açıklama üründen silinir; gönderilmeyen alan değişmez */
+export const updateProductSchema = createProductSchema
+  .extend({
+    vendorId: z.string().trim().nullable().transform((val) => val || null),
+    description: z.string().trim().max(1000).nullable().transform((val) => val || null),
+  })
+  .partial();
 
 /**
  * Büyük ürün listeleri için koşullu GET: içerik değişmediyse gövdesiz 304 döner, tarayıcı/WebView önbelleğindeki

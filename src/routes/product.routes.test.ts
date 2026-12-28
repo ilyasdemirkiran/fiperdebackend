@@ -2,7 +2,7 @@ import {afterEach, beforeEach, describe, expect, it, spyOn} from "bun:test";
 import {Hono} from "hono";
 import {cors} from "hono/cors";
 import type {Env} from "@/types/hono";
-import {createProductSchema, productRoutes} from "./product.routes";
+import {createProductSchema, productRoutes, updateProductSchema} from "./product.routes";
 import {ProductService} from "@/services/product.service";
 import {UserRepository} from "@/repositories/user.repository";
 import {UserCredentialsRepository} from "@/repositories/user-credentials.repository";
@@ -21,6 +21,30 @@ describe("createProductSchema - optional code", () => {
 
   it("rejects a code longer than 100 characters", () => {
     expect(createProductSchema.safeParse({...base, code: "x".repeat(101)}).success).toBe(false);
+  });
+});
+
+describe("product name, vendor and description", () => {
+  const base = {name: "Tül", price: 10, currency: "TRY"};
+
+  it("trims the name and rejects one made of spaces only", () => {
+    expect(createProductSchema.parse({...base, name: "  Tül  "}).name).toBe("Tül");
+    expect(createProductSchema.safeParse({...base, name: "     "}).success).toBe(false);
+    expect(updateProductSchema.safeParse({name: "     "}).success).toBe(false);
+  });
+
+  it("creates without a vendor and description when they are empty or null", () => {
+    for (const empty of ["", "  ", null]) {
+      const input = createProductSchema.parse({...base, vendorId: empty, description: empty});
+      expect(input.vendorId).toBeUndefined();
+      expect(input.description).toBeUndefined();
+    }
+  });
+
+  it("tells an emptied field from one that was not sent on update", () => {
+    expect(updateProductSchema.parse({vendorId: "", description: "  "})).toEqual({vendorId: null, description: null});
+    expect(updateProductSchema.parse({vendorId: null, description: null})).toEqual({vendorId: null, description: null});
+    expect(updateProductSchema.parse({name: "Fon"})).toEqual({name: "Fon"});
   });
 });
 
