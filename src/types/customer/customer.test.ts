@@ -40,6 +40,13 @@ describe("Customer Schema Tests", () => {
     expect(() => createCustomerSchema.parse({ surname: "Yılmaz" })).toThrow();
   });
 
+  it("trims name and surname, rejects whitespace-only values", () => {
+    expect(createCustomerSchema.parse({ name: "  Ayşe Nur ", surname: " Kaya  " })).toMatchObject({ name: "Ayşe Nur", surname: "Kaya" });
+    expect(updateCustomerSchema.parse({ name: "  Ayşe  " })).toEqual({ name: "Ayşe" });
+    expect(() => updateCustomerSchema.parse({ name: "   " })).toThrow();
+    expect(() => createCustomerSchema.parse({ name: "Ayşe", surname: "   " })).toThrow();
+  });
+
   it("should validate update customer with partial fields", () => {
     const result = updateCustomerSchema.parse({
       phone: "+905559876543",

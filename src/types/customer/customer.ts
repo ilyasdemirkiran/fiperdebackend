@@ -21,10 +21,12 @@ const customerBaseSchema = z.object({
   status: customerStatusSchema.optional().transform((val) => val ?? "active"),
   name: z
     .string({message: "Isim zorunludur"})
+    .trim()
     .min(2, "En az 2 karakter")
     .max(100),
   surname: z
     .string({message: "Soyisim zorunludur"})
+    .trim()
     .min(2, "En az 2 karakter")
     .max(100),
   phone: phoneNumberSchema.optional().or(z.literal("")),
