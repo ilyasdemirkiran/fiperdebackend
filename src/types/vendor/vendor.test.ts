@@ -9,10 +9,11 @@ describe("vendorInputSchema", () => {
     });
   });
 
-  it("accepts a valid phone number in any common format", () => {
-    for (const phone of ["0532 999 88 77", "+905329998877", "532 999 8877"]) {
-      expect(vendorInputSchema.parse({name: "RENS", phone}).phone).toBe(phone);
+  it("stores a valid phone number as E.164 whatever the input format", () => {
+    for (const phone of ["0532 999 88 77", "+905329998877", "532 999 8877", "+90 (532) 999-88-77"]) {
+      expect(vendorInputSchema.parse({name: "RENS", phone}).phone).toBe("+905329998877");
     }
+    expect(vendorInputSchema.parse({name: "RENS", phone: "+44 7911 123456"}).phone).toBe("+447911123456");
   });
 
   it("rejects an invalid phone number", () => {
@@ -24,6 +25,8 @@ describe("vendorInputSchema", () => {
   it("rejects a missing or too short name", () => {
     expect(vendorInputSchema.safeParse({}).success).toBe(false);
     expect(vendorInputSchema.safeParse({name: " A "}).success).toBe(false);
+    expect(vendorInputSchema.safeParse({name: "     "}).success).toBe(false);
+    expect(vendorInputSchema.safeParse({name: "x".repeat(101)}).success).toBe(false);
   });
 
   it("keeps a description, drops a blank one and rejects one over 2000 characters", () => {
@@ -38,6 +41,6 @@ describe("vendorInputSchema", () => {
   });
 
   it("keeps partial updates partial", () => {
-    expect(vendorInputSchema.partial().parse({phone: "0532 999 88 77"})).toEqual({phone: "0532 999 88 77"});
+    expect(vendorInputSchema.partial().parse({phone: "0532 999 88 77"})).toEqual({phone: "+905329998877"});
   });
 });

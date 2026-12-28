@@ -1,5 +1,5 @@
 import { describe, expect, it, beforeEach, mock, spyOn } from "bun:test";
-import { VendorAttachmentService } from "./vendor-attachment.service";
+import { MAX_ATTACHMENT_BYTES, VendorAttachmentService } from "./vendor-attachment.service";
 import { VendorDocumentRepository } from "@/repositories/vendor-document.repository";
 import { VendorRepository } from "@/repositories/vendor.repository";
 import { AppError } from "@/middleware/error-handler";
@@ -48,6 +48,22 @@ describe("VendorAttachmentService", () => {
           data: Buffer.from("bad content"),
         })
       ).rejects.toThrow(AppError);
+    });
+
+    it("should reject a file too large to store with the reason, before touching the database", async () => {
+      const upload = service.uploadAttachment(companyId, vendorId, "user-1", "User One", {
+        filename: "katalog.pdf",
+        mimeType: "application/pdf",
+        title: "Katalog",
+        size: MAX_ATTACHMENT_BYTES + 1,
+        data: Buffer.alloc(MAX_ATTACHMENT_BYTES + 1),
+      });
+
+      const error = await upload.then(() => null, (e: unknown) => e as AppError);
+      expect(error).toBeInstanceOf(AppError);
+      expect(error?.statusCode).toBe(413);
+      expect(error?.code).toBe("FILE_TOO_LARGE");
+      expect(mockDocRepo.create).not.toHaveBeenCalled();
     });
 
     it("should allow file if extension is allowed even if mime type is generic", async () => {

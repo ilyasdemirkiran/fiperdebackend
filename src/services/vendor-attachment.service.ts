@@ -29,6 +29,12 @@ const ALLOWED_EXTENSIONS = [
   ".webp",
 ];
 
+/**
+ * MongoDB bir belgeyi en fazla 16 MB saklar. Dosya, adı ve başlığı gibi alanlarla aynı belgede durduğu için
+ * onlara 64 KB yer bırakılır. İstemcideki sınır aynı (`MAX_ATTACHMENT_BYTES`).
+ */
+export const MAX_ATTACHMENT_BYTES = 16 * 1024 * 1024 - 64 * 1024;
+
 export class VendorAttachmentService {
   private repository: VendorDocumentRepository;
   private vendorRepository: VendorRepository;
@@ -39,9 +45,9 @@ export class VendorAttachmentService {
   }
 
   /**
-   * Validate that the file is an allowed type (PDF, Excel, Word, Image)
+   * Validate that the file is an allowed type (PDF, Excel, Word, Image) and small enough to store
    */
-  private validateFile(mimeType: string, filename: string): void {
+  private validateFile({ mimeType, filename, data }: Pick<UploadAttachmentInput, "mimeType" | "filename" | "data">): void {
     const isMimeAllowed = ALLOWED_DOCUMENT_MIME_TYPES.includes(mimeType as any);
     const lowerFilename = filename.toLowerCase();
     const hasAllowedExtension = ALLOWED_EXTENSIONS.some((ext) => lowerFilename.endsWith(ext));
@@ -52,6 +58,10 @@ export class VendorAttachmentService {
         "Only PDF, Excel (.xlsx, .xls), Word (.docx, .doc), and Image (.jpg, .png, .gif, .webp) files are allowed",
         "INVALID_FILE_TYPE"
       );
+    }
+
+    if (data.length > MAX_ATTACHMENT_BYTES) {
+      throw new AppError(413, "File is too large, the limit is 16 MB", "FILE_TOO_LARGE");
     }
   }
 
@@ -65,7 +75,7 @@ export class VendorAttachmentService {
     uploaderName: string,
     input: UploadAttachmentInput
   ): Promise<VendorAttachmentMetadata> {
-    this.validateFile(input.mimeType, input.filename);
+    this.validateFile(input);
 
     // Check if vendor exists in company DB
     const vendor = await this.vendorRepository.findById(vendorId, companyId);

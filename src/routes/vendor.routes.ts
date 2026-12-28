@@ -4,7 +4,7 @@ import { VendorService } from "@/services/vendor.service";
 import { successResponse } from "@/utils/response";
 import {authMiddleware, requireCompany} from "@/middleware/auth";
 import { z } from "zod";
-import { phoneNumberSchema } from "@/types/phone_number";
+import { vendorInputSchema } from "@/types/vendor/vendor";
 import { vatRateSchema } from "@/types/vat_rate";
 import {fileResponseHeaders} from "@/utils/file-response";
 import { createProductSchema } from "@/routes/product.routes";
@@ -24,37 +24,12 @@ function getService(): VendorService {
 vendorRoutes.use("*", authMiddleware, requireCompany);
 
 // Input schemas
-const createVendorSchema = z.object({
-  name: z.string().min(2, "Min 2 Karakter").max(100),
-  phone: z
-    .string()
-    .optional()
-    .transform((val) => (val && val.trim() !== "" ? val : undefined))
-    .pipe(phoneNumberSchema.optional()),
-  city: z
-    .string()
-    .max(100)
-    .optional()
-    .transform((val) => (val && val.trim() !== "" ? val : undefined)),
-  district: z
-    .string()
-    .optional()
-    .transform((val) => (val && val.trim() !== "" ? val : undefined)),
-  address: z
-    .string()
-    .max(1000)
-    .optional()
-    .transform((val) => (val && val.trim() !== "" ? val : undefined)),
-  description: z
-    .string()
-    .max(2000)
-    .optional()
-    .transform((val) => (val && val.trim() !== "" ? val : undefined)),
+export const createVendorSchema = vendorInputSchema.extend({
   /** Kendi KDV'si olmayan ürünlerin KDV'si; null: kaldır, alan yoksa değişmez */
   vatRate: vatRateSchema.nullish(),
 });
 
-const updateVendorSchema = createVendorSchema.partial();
+export const updateVendorSchema = createVendorSchema.partial();
 
 // Toplu girişte tedarikçi adresten/istekten belli: satırdaki vendorId kabul edilmez. Ürün grubu satır satır gelebilir
 const bulkProductsSchema = z.array(createProductSchema.omit({ vendorId: true, salePrice: true, vatRate: true })).max(2000, "En fazla 2000 ürün");

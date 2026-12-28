@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { phoneNumberSchema } from '@/types/phone_number';
+import { normalizePhoneNumber, phoneNumberSchema } from '@/types/phone_number';
 import { isEmpty } from 'es-toolkit/compat';
 import { timestampSchema } from '@/types/timestamp';
 import { ObjectId } from 'mongodb';
@@ -44,11 +44,16 @@ const emptyToUndefined = (val: string | undefined) => (val && val.trim() !== "" 
 
 /**
  * Tedarikçi oluşturma/güncelleme girdisi (firma `/vendors` ve yönetim `/management/vendors` aynı kuralı kullanır).
- * Boş alanlar `undefined` olur; telefon doluysa geçerli bir numara olmalı.
+ * Boş alanlar `undefined` olur; telefon doluysa geçerli bir numara olmalı, E.164 ("+905321234567") saklanır.
  */
 export const vendorInputSchema = z.object({
   name: z.string().trim().min(2, "Min 2 Karakter").max(100),
-  phone: z.string().optional().transform(emptyToUndefined).pipe(phoneNumberSchema.optional()),
+  phone: z
+    .string()
+    .optional()
+    .transform(emptyToUndefined)
+    .pipe(phoneNumberSchema.optional())
+    .transform((val) => (val ? (normalizePhoneNumber(val) ?? val) : undefined)),
   city: z.string().max(100).optional().transform(emptyToUndefined),
   district: z.string().max(100).optional().transform(emptyToUndefined),
   address: z.string().max(1000).optional().transform(emptyToUndefined),
