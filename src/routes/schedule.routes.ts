@@ -4,6 +4,7 @@ import {DayScheduleService} from "@/services/day-schedule.service";
 import {TaskMetaService} from "@/services/task-meta.service";
 import {successResponse} from "@/utils/response";
 import {authMiddleware, requireCompany} from "@/middleware/auth";
+import {serializeCompanyWrites} from "@/middleware/serialize-writes";
 import {toResponse, toResponseArray} from "@/utils/response-transformer";
 import {
   bindTaskCustomerInputSchema,
@@ -40,6 +41,8 @@ function getTaskMetaService(): TaskMetaService {
 
 // Apply auth middleware to all schedule routes
 scheduleRoutes.use("*", authMiddleware, requireCompany);
+// Sıralama, silme ve taşıma günün görev listesini okuyup bütün olarak geri yazar; aynı anda gelen istek görev silmesin
+scheduleRoutes.use("*", serializeCompanyWrites("schedule"));
 
 // ==========================================
 // 1. Task Meta Endpoints (CRU - No Delete)

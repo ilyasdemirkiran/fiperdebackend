@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import { Hono } from "hono";
 import type { Env } from "@/types/hono";
-import { pendingKeyCount, runExclusive, serializeWrites } from "./serialize-writes";
+import { pendingKeyCount, runExclusive, serializeCompanyWrites, serializeWrites } from "./serialize-writes";
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 5));
 
@@ -47,6 +47,29 @@ describe("serializeWrites", () => {
     const responses = await Promise.all([1, -1, 3].map((v) => post("q1", v)));
     expect(responses.map((r) => r.status)).toEqual([200, 500, 200]);
     expect(store["c1/q1"]).toEqual([1, 3]);
+    expect(pendingKeyCount()).toBe(0);
+  });
+
+  it("keeps writes that reach the same company record through different ids", async () => {
+    const days: Record<string, string[]> = {};
+    const app = new Hono<Env>();
+    app.use("*", async (c, next) => {
+      c.set("user", { companyId: c.req.header("x-company") ?? "c1" } as any);
+      await next();
+    });
+    app.use("*", serializeCompanyWrites("schedule"));
+    app.post("/tasks/:id", async (c) => {
+      const company = c.get("user").companyId!;
+      const tasks = days[company] ?? [];
+      await tick();
+      days[company] = [...tasks, c.req.param("id")];
+      return c.json({ ok: true });
+    });
+    const post = (id: string, company: string) =>
+      app.request(`/tasks/${id}`, { method: "POST", headers: { "x-company": company }, body: "{}" });
+
+    await Promise.all([post("a", "c1"), post("b", "c1"), post("x", "c2"), post("c", "c1")]);
+    expect(days).toEqual({ c1: ["a", "b", "c"], c2: ["x"] });
     expect(pendingKeyCount()).toBe(0);
   });
 

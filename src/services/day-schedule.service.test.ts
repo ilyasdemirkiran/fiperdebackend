@@ -25,6 +25,7 @@ describe("DayScheduleService", () => {
     spyOn(logger, "error").mockImplementation(() => {});
 
     mockScheduleRepo = {
+      withTransaction: mock((work: any) => work(undefined)) as any,
       findByDate: mock(),
       findByTaskId: mock(),
       upsertTask: mock(),
@@ -309,6 +310,7 @@ describe("DayScheduleService", () => {
       const res = await service.changeTaskDate(companyId, taskId, newDate);
       expect(mockScheduleRepo.deleteTaskFromSchedule).toHaveBeenCalled();
       expect(mockScheduleRepo.upsertTask).toHaveBeenCalled();
+      expect(mockScheduleRepo.withTransaction).toHaveBeenCalledTimes(1);
       expect(res.newSchedule.date).toBe(newDate);
     });
   });

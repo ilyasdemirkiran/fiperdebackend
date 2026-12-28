@@ -1,6 +1,7 @@
 import {type ClientSession, Collection, type Document, ObjectId} from "mongodb";
 import type {DayScheduleDb, ScheduleTask, TaskNote} from "@/types/schedule/schedule";
 import {getDaySchedulesCollection} from "@/repositories/collections/schedule.collections";
+import {getClient} from "@/config/database";
 import {logger} from "@/utils/logger";
 
 export interface YearTaskItem {
@@ -24,10 +25,20 @@ export class DayScheduleRepository {
     return getDaySchedulesCollection(companyId);
   }
 
-  async findByDate(companyId: string, date: string): Promise<DayScheduleDb | null> {
+  /** Birden çok günü değiştiren işlem: ya hepsi yazılır ya hiçbiri */
+  async withTransaction<T>(work: (session: ClientSession) => Promise<T>): Promise<T> {
+    const session = getClient().startSession();
+    try {
+      return await session.withTransaction(() => work(session));
+    } finally {
+      await session.endSession();
+    }
+  }
+
+  async findByDate(companyId: string, date: string, session?: ClientSession): Promise<DayScheduleDb | null> {
     try {
       const collection = this.getCollection(companyId);
-      return await collection.findOne({date});
+      return await collection.findOne({date}, {session});
     } catch (error) {
       logger.error("Failed to find day schedule by date", error);
       throw error;
@@ -38,7 +49,8 @@ export class DayScheduleRepository {
     companyId: string,
     date: string,
     task: ScheduleTask,
-    now: any
+    now: any,
+    session?: ClientSession
   ): Promise<DayScheduleDb> {
     try {
       const collection = this.getCollection(companyId);
@@ -59,7 +71,7 @@ export class DayScheduleRepository {
             tasks: task,
           },
         },
-        {upsert: true, returnDocument: "after"}
+        {upsert: true, returnDocument: "after", session}
       );
 
       if (!result) {
@@ -129,7 +141,8 @@ export class DayScheduleRepository {
     companyId: string,
     date: string,
     taskId: string,
-    now: any
+    now: any,
+    session?: ClientSession
   ): Promise<DayScheduleDb | null> {
     try {
       const collection = this.getCollection(companyId);
@@ -140,7 +153,7 @@ export class DayScheduleRepository {
           $pull: {tasks: {id: taskId} as any},
           $set: {updatedAt: now},
         },
-        {returnDocument: "after"}
+        {returnDocument: "after", session}
       );
 
       return result;
@@ -154,7 +167,8 @@ export class DayScheduleRepository {
     companyId: string,
     date: string,
     tasks: ScheduleTask[],
-    now: any
+    now: any,
+    session?: ClientSession
   ): Promise<DayScheduleDb | null> {
     try {
       const collection = this.getCollection(companyId);
@@ -167,7 +181,7 @@ export class DayScheduleRepository {
             updatedAt: now,
           },
         },
-        {returnDocument: "after"}
+        {returnDocument: "after", session}
       );
 
       return result;

@@ -254,46 +254,33 @@ export class DayScheduleService {
 
     const now = Timestamp.now();
 
-    // 1. Delete from old schedule
-    const afterDelete = await this.repository.deleteTaskFromSchedule(
-      companyId,
-      oldScheduleDoc.date,
-      taskId,
-      now
-    );
+    // Eski günden silme ile yeni güne ekleme tek işlem: arada hata olursa görev kaybolmasın
+    return await this.repository.withTransaction(async (session) => {
+      const afterDelete = await this.repository.deleteTaskFromSchedule(
+        companyId,
+        oldScheduleDoc.date,
+        taskId,
+        now,
+        session
+      );
 
-    // Reorder remaining tasks in old schedule
-    const remainingTasks = ((afterDelete && afterDelete.tasks) || []).map((t, index) => ({
-      ...t,
-      order: index,
-    }));
+      // Eski günde kalanların sırası boşluksuz kalsın
+      const remainingTasks = (afterDelete?.tasks ?? []).map((t, index) => ({...t, order: index}));
+      const oldSchedule =
+        (await this.repository.updateTasksOrder(companyId, oldScheduleDoc.date, remainingTasks, now, session)) ||
+        afterDelete ||
+        oldScheduleDoc;
 
-    const finalOldSchedule =
-      (await this.repository.updateTasksOrder(companyId, oldScheduleDoc.date, remainingTasks, now)) ||
-      afterDelete ||
-      oldScheduleDoc;
+      const targetSchedule = await this.repository.findByDate(companyId, validatedNewDate, session);
+      const taskToMove: ScheduleTask = {
+        ...task,
+        order: targetSchedule?.tasks?.length ?? 0,
+        updatedAt: now,
+      };
+      const newSchedule = await this.repository.upsertTask(companyId, validatedNewDate, taskToMove, now, session);
 
-    // 2. Add to new schedule
-    const targetSchedule = await this.repository.findByDate(companyId, validatedNewDate);
-    const newOrder = targetSchedule && targetSchedule.tasks ? targetSchedule.tasks.length : 0;
-
-    const taskToMove: ScheduleTask = {
-      ...task,
-      order: newOrder,
-      updatedAt: now,
-    };
-
-    const finalNewSchedule = await this.repository.upsertTask(
-      companyId,
-      validatedNewDate,
-      taskToMove,
-      now
-    );
-
-    return {
-      oldSchedule: finalOldSchedule,
-      newSchedule: finalNewSchedule,
-    };
+      return {oldSchedule, newSchedule};
+    });
   }
 
   async deleteTask(companyId: string, taskId: string): Promise<DayScheduleDb> {

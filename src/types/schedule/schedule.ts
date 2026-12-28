@@ -10,7 +10,12 @@ export type TaskStatus = z.infer<typeof taskStatusSchema>;
 export const localDateRegex = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
 export const localDateSchema = z
   .string()
-  .regex(localDateRegex, "Geçersiz tarih formatı. YYYY-MM-DD formatında olmalıdır (örn: 2026-01-01)");
+  .regex(localDateRegex, "Geçersiz tarih formatı. YYYY-MM-DD formatında olmalıdır (örn: 2026-01-01)")
+  // Biçimi doğru ama takvimde olmayan gün (2026-02-31): Date bir sonraki aya kaydırır, metin değişir
+  .refine((value) => {
+    const date = new Date(`${value}T00:00:00Z`);
+    return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
+  }, "Takvimde böyle bir gün yok");
 
 // Task Meta Definition (CRU - Create, Read, Update - No delete)
 export const taskMetaSchema = z.object({

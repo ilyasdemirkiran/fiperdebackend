@@ -6,7 +6,7 @@ describe("Schedule Validation Tests", () => {
   it("should validate YYYY-MM-DD localDate format properly", () => {
     expect(() => localDateSchema.parse("2026-01-01")).not.toThrow();
     expect(() => localDateSchema.parse("2026-12-31")).not.toThrow();
-    expect(() => localDateSchema.parse("2026-02-29")).not.toThrow();
+    expect(() => localDateSchema.parse("2028-02-29")).not.toThrow();
 
     // Invalid dates
     expect(() => localDateSchema.parse("2026/01/01")).toThrow();
@@ -14,6 +14,11 @@ describe("Schedule Validation Tests", () => {
     expect(() => localDateSchema.parse("2026-1-1")).toThrow();
     expect(() => localDateSchema.parse("2026-13-01")).toThrow();
     expect(() => localDateSchema.parse("invalid")).toThrow();
+
+    // Takvimde olmayan günler
+    expect(() => localDateSchema.parse("2026-02-29")).toThrow();
+    expect(() => localDateSchema.parse("2026-02-31")).toThrow();
+    expect(() => localDateSchema.parse("2026-04-31")).toThrow();
   });
 
   it("should validate taskMetaSchema", () => {
