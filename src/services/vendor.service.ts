@@ -3,7 +3,7 @@ import { ProductRepository } from "@/repositories/product.repository";
 import { VendorDocumentRepository } from "@/repositories/vendor-document.repository";
 import { VendorPriceRateRepository } from "@/repositories/vendor-price-rate.repository";
 import { ProductCategoryService } from "@/services/product-category.service";
-import { isSupplierManaged, type Vendor } from "@/types/vendor/vendor";
+import { isLinkedSupplier, isSupplierManaged, type Vendor } from "@/types/vendor/vendor";
 import type { Product } from "@/types/vendor/product/product";
 import type { VendorDocument, VendorDocumentMetadata } from "@/types/vendor/vendor_document";
 import { ALLOWED_DOCUMENT_MIME_TYPES } from "@/types/vendor/vendor_document";
@@ -169,8 +169,9 @@ export class VendorService {
       throw new AppError(404, "Vendor not found", "VENDOR_NOT_FOUND");
     }
     if (isSupplierManaged(current)) {
-      // Eski uygulama formun tamamını gönderir: değişmeyen alan sorun değil, yalnızca KDV yazılır
-      if (hasChanges(updates, current)) {
+      // Eski uygulama formun tamamını gönderir: değişmeyen alan sorun değil. KDV yalnızca kendi kataloğunda yazılır
+      const locked = isLinkedSupplier(current) && vatRate !== undefined ? { ...updates, vatRate } : updates;
+      if (hasChanges(locked, current)) {
         throw new AppError(403, "Vendor details are managed by the supplier", "SUPPLIER_MANAGED");
       }
       updates = {};

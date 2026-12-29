@@ -215,7 +215,7 @@ describe("VendorService Unit Tests", () => {
       expect(vendorService.updateVendor(companyId, vendorId, { name: "X" })).rejects.toThrow(AppError);
     });
 
-    it("changes only the VAT of a vendor managed by a supplier company", async () => {
+    it("rejects every change to a connected supplier, and allows only the VAT on the supplier's own copy", async () => {
       (mockVendorRepo.findById as any).mockResolvedValue({ name: "Kumaş", phone: "+905321234567", supplierLink: "active" });
       (mockVendorRepo.setFields as any).mockResolvedValue({ name: "Kumaş" });
 
@@ -223,6 +223,10 @@ describe("VendorService Unit Tests", () => {
       await expect(vendorService.updateVendor(companyId, "v1", { phone: undefined })).rejects.toMatchObject({ statusCode: 403 });
       expect(mockVendorRepo.setFields).not.toHaveBeenCalled();
 
+      await expect(vendorService.updateVendor(companyId, "v1", { vatRate: 20 })).rejects.toMatchObject({ statusCode: 403, code: "SUPPLIER_MANAGED" });
+      expect(mockVendorRepo.setFields).not.toHaveBeenCalled();
+
+      (mockVendorRepo.findById as any).mockResolvedValue({ name: "Kumaş", phone: "+905321234567", supplierLink: "own" });
       await vendorService.updateVendor(companyId, "v1", { name: "Kumaş", phone: "+905321234567", city: undefined, vatRate: 20 });
       expect(mockVendorRepo.setFields).toHaveBeenCalledWith("v1", { vatRate: 20 }, [], companyId);
     });

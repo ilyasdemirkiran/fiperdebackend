@@ -51,6 +51,10 @@ export type Vendor = z.infer<typeof vendorSchema>;
 export const isSupplierManaged = (vendor: Pick<Vendor, "supplierLink"> | null | undefined): boolean =>
   vendor?.supplierLink === "active" || vendor?.supplierLink === "own";
 
+/** Perdecinin bağlı olduğu tedarikçi: kaydı tamamen salt okunurdur (KDV dahil), belgesi olmaz */
+export const isLinkedSupplier = (vendor: Pick<Vendor, "supplierLink"> | null | undefined): boolean =>
+  vendor?.supplierLink === "active";
+
 const emptyToUndefined = (val: string | undefined) => (val && val.trim() !== "" ? val : undefined);
 
 /**

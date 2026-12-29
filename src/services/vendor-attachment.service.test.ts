@@ -37,6 +37,35 @@ describe("VendorAttachmentService", () => {
     );
   });
 
+  describe("vendor connected to a supplier company", () => {
+    const upload = () =>
+      service.uploadAttachment(companyId, vendorId, "u", "U", { filename: "a.pdf", mimeType: "application/pdf", title: "a", size: 1, data: Buffer.from("a") });
+
+    beforeEach(() => {
+      (mockDocRepo.findById as any).mockResolvedValue({ _id: attachmentId, vendorId: new ObjectId(vendorId) });
+      (mockDocRepo.delete as any).mockResolvedValue(true);
+      (mockDocRepo.create as any).mockResolvedValue({ _id: attachmentId });
+      (mockDocRepo.findAllByVendorId as any).mockResolvedValue([{ _id: attachmentId }]);
+    });
+
+    it("lists nothing and rejects uploading and deleting", async () => {
+      (mockVendorRepo.findById as any).mockResolvedValue({ _id: vendorId, supplierLink: "active" });
+      expect(await service.listAttachmentsByVendor(vendorId, companyId)).toEqual([]);
+      await expect(upload()).rejects.toMatchObject({ statusCode: 403, code: "SUPPLIER_MANAGED" });
+      await expect(service.deleteAttachment(attachmentId, companyId)).rejects.toMatchObject({ statusCode: 403, code: "SUPPLIER_MANAGED" });
+      expect(mockDocRepo.create).not.toHaveBeenCalled();
+      expect(mockDocRepo.delete).not.toHaveBeenCalled();
+    });
+
+    it("brings the old documents back when the connection ended", async () => {
+      (mockVendorRepo.findById as any).mockResolvedValue({ _id: vendorId, supplierLink: "ended" });
+      expect(await service.listAttachmentsByVendor(vendorId, companyId)).toHaveLength(1);
+      await upload();
+      await service.deleteAttachment(attachmentId, companyId);
+      expect(mockDocRepo.delete).toHaveBeenCalledTimes(1);
+    });
+  });
+
   describe("uploadAttachment", () => {
     it("should reject disallowed file extension and mime type", async () => {
       expect(
@@ -206,6 +235,11 @@ describe("VendorAttachmentService", () => {
   });
 
   describe("deleteAttachment", () => {
+    beforeEach(() => {
+      (mockDocRepo.findById as any).mockResolvedValue({ _id: attachmentId, vendorId: new ObjectId(vendorId) });
+      (mockVendorRepo.findById as any).mockResolvedValue({ _id: vendorId });
+    });
+
     it("should delete attachment successfully", async () => {
       (mockDocRepo.delete as any).mockResolvedValue(true);
 
