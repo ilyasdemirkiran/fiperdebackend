@@ -275,6 +275,47 @@ describe("SupplierService", () => {
     expect(products.in().map((p) => p.categoryId)).toEqual([undefined, "fon"]);
   });
 
+  describe("adjustPrices", () => {
+    const seen = () => products.in().map((p) => ({_id: String(p._id), price: p.price}));
+    const list = () => products.in().map((p) => p.price);
+    beforeEach(async () => {
+      await service.addProducts(await catalog(), [{name: "Tül", price: 150, currency: "TRY"}, {name: "Fon", price: 10.05, currency: "TRY"}, {name: "Stor", price: 8, currency: "USD"}]);
+    });
+
+    it("applies a percent or an amount to the selected products only and reprices the dealers", async () => {
+      await connect(adminA, plusTwo);
+      expect(await service.adjustPrices(await catalog(), seen().slice(0, 2), {type: "percent", direction: "discount", value: 10})).toBe(2);
+      expect(list()).toEqual([135, 9.05, 8]);
+      await settled();
+      expect(pricesIn(dealerA).toSorted((a, b) => a - b)).toEqual([8, 11.05, 137]);
+      // Tutarı yazılmayan para birimi değişmez
+      expect(await service.adjustPrices(await catalog(), seen(), {type: "amount", direction: "increase", amounts: {TRY: 5}})).toBe(2);
+      expect(list()).toEqual([140, 14.05, 8]);
+    });
+
+    it("does not apply the same request twice", async () => {
+      const request = seen();
+      const raise = {type: "percent", direction: "increase", value: 10} as const;
+      const results = await Promise.allSettled([service.adjustPrices(await catalog(), request, raise), service.adjustPrices(await catalog(), request, raise)]);
+      expect(results.map((r) => r.status).toSorted()).toEqual(["fulfilled", "rejected"]);
+      expect(list()).toEqual([165, 11.06, 8.8]);
+      await expect(service.adjustPrices(await catalog(), request, raise)).rejects.toMatchObject({statusCode: 409, code: "CATALOG_PRICES_CHANGED"});
+    });
+
+    it("changes nothing when a price would reach zero, at the list or at a dealer, or a product is not in the catalog", async () => {
+      const before = list();
+      await expect(service.adjustPrices(await catalog(), seen(), {type: "amount", direction: "discount", amounts: {TRY: 10.05}})).rejects.toMatchObject({
+        code: "RULE_PRICE_TOO_LOW",
+        details: {products: ["Fon"]},
+      });
+      await invite(adminA.phoneNumber, {type: "amount", direction: "discount", amounts: {TRY: 5}});
+      await expect(service.adjustPrices(await catalog(), seen(), {type: "percent", direction: "discount", value: 60})).rejects.toMatchObject({code: "PRICE_TOO_LOW_FOR_DEALERS"});
+      const foreign = {_id: new ObjectId().toHexString(), price: 1};
+      await expect(service.adjustPrices(await catalog(), [...seen(), foreign], {type: "percent", direction: "discount", value: 1})).rejects.toMatchObject({statusCode: 404});
+      expect(list()).toEqual(before);
+    });
+  });
+
   it("rejects prices and rules that reach zero, naming the dealers or the products", async () => {
     await addTul();
     await expect(invite(adminA.phoneNumber, {type: "amount", direction: "discount", amounts: {TRY: 10}})).rejects.toMatchObject({

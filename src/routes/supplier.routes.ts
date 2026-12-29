@@ -3,7 +3,7 @@ import {createMiddleware} from "hono/factory";
 import {z} from "zod";
 import {authMiddleware, requireCompany} from "@/middleware/auth";
 import {createProductSchema} from "@/routes/product.routes";
-import {SupplierService} from "@/services/supplier.service";
+import {MAX_LIST_PRICE, SupplierService} from "@/services/supplier.service";
 import {photoResponse, photoSize} from "@/routes/product-photo";
 import {phoneNumberSchema} from "@/types/phone_number";
 import {priceRuleSchema} from "@/types/supplier/supplier_link";
@@ -35,10 +35,16 @@ const catalogProductSchema = createProductSchema
   .pick({name: true, code: true, currency: true, description: true})
   .extend({
     categoryId: catalogCategorySchema,
-    price: z.coerce.number().min(0.01).max(1_000_000_000).transform((price) => Math.round(price * 100) / 100),
+    price: z.coerce.number().min(0.01).max(MAX_LIST_PRICE).transform((price) => Math.round(price * 100) / 100),
   });
 
 const bulkSchema = z.object({products: z.array(catalogProductSchema).min(1).max(2000)});
+
+/** Toplu indirim / zam: ürünler ekranda görülen fiyatlarıyla gelir (bkz. `adjustPrices`) */
+const adjustPricesSchema = z.object({
+  products: z.array(z.object({_id: z.string().regex(/^[0-9a-f]{24}$/i), price: z.number().positive()})).min(1).max(50_000),
+  rule: priceRuleSchema.refine((rule) => rule.type !== "none", "İndirim ya da zam seçilmeli"),
+});
 
 const inviteSchema = z.object({
   phone: phoneNumberSchema,
@@ -66,6 +72,11 @@ supplierRoutes.post("/products/bulk", async (c) => {
 supplierRoutes.post("/products/group", async (c) => {
   const {assignments} = assignCatalogCategoriesSchema.parse(await c.req.json());
   return c.json(successResponse({updated: await service.assignCategories(c.get("catalog"), assignments)}));
+});
+
+supplierRoutes.post("/products/adjust-prices", async (c) => {
+  const {products, rule} = adjustPricesSchema.parse(await c.req.json());
+  return c.json(successResponse({updated: await service.adjustPrices(c.get("catalog"), products, rule)}));
 });
 
 supplierRoutes.get("/products/:id", async (c) =>

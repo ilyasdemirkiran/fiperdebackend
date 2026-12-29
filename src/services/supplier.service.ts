@@ -1,6 +1,7 @@
 import {Timestamp} from "firebase-admin/firestore";
 import {ObjectId} from "mongodb";
 import {AppError} from "@/middleware/error-handler";
+import {runExclusive} from "@/middleware/serialize-writes";
 import {CompanyRepository} from "@/repositories/company.repository";
 import {ProductRepository} from "@/repositories/product.repository";
 import {
@@ -14,7 +15,7 @@ import {
 import {UserRepository} from "@/repositories/user.repository";
 import {VendorDocumentRepository} from "@/repositories/vendor-document.repository";
 import {VendorRepository} from "@/repositories/vendor.repository";
-import {productsBelowZero} from "@/services/supplier-price";
+import {applyPriceRule, productsBelowZero} from "@/services/supplier-price";
 import {type PhotoSize, ProductPhotoService} from "@/services/product-photo.service";
 import {findMergeCandidate, SupplierSyncService} from "@/services/supplier-sync.service";
 import type {Company} from "@/types/company/company";
@@ -56,6 +57,10 @@ export interface SupplierInvite {
 }
 
 const VISIBLE_STATUSES: SupplierLink["status"][] = [...OPEN_LINK_STATUSES, "ended"];
+
+/** Liste fiyatının üst sınırı */
+export const MAX_LIST_PRICE = 1_000_000_000;
+const toCents = (price: number) => Math.round(price * 100);
 
 const notFound = () => new AppError(404, "Not found", "SUPPLIER_RECORD_NOT_FOUND");
 const inviteClosed = () => new AppError(400, "Invite is no longer valid", "INVITE_NOT_PENDING");
@@ -282,6 +287,43 @@ export class SupplierService {
     for (const {categoryId, productIds} of assignments) count += await this.products.setCategory(undefined, productIds, categoryId);
     await this.sync.requestVendorSync(vendorId);
     return count;
+  }
+
+  /**
+   * Seçilen ürünlerin liste fiyatına indirim / zam uygular; değişen ürün sayısını döner. `products` ekranda görülen
+   * fiyatları taşır: arada değişen fiyat ya da yinelenen istek reddedilir, fark iki kez uygulanmaz.
+   */
+  async adjustPrices(vendor: Vendor, products: {_id: string; price: number}[], rule: PriceRule): Promise<number> {
+    const vendorId = vendor._id!.toString();
+    return await runExclusive(`catalog-prices:${vendorId}`, async () => {
+      const own = new Map((await this.products.findByVendorId(vendorId)).map((product) => [String(product._id), product]));
+      // Harita: aynı ürün iki kez gönderilirse bir kez değişir
+      const seen = new Map(products.map(({_id, price}) => [_id.toLowerCase(), price]));
+      const selected = [...seen].map(([id, price]) => {
+        const product = own.get(id);
+        if (!product) throw notFound();
+        return {product, isCurrent: toCents(product.price) === toCents(price)};
+      });
+      if (selected.some(({isCurrent}) => !isCurrent)) {
+        throw new AppError(409, "Prices have changed in the meantime", "CATALOG_PRICES_CHANGED");
+      }
+
+      const current = selected.map(({product}) => product);
+      const tooLow = productsBelowZero(current, rule);
+      if (tooLow.length > 0) {
+        throw new AppError(400, "Price rule is too low for some products", "RULE_PRICE_TOO_LOW", {products: tooLow.map((p) => p.name)});
+      }
+      const adjusted = current.map((product) => ({...product, price: applyPriceRule(product.price, product.currency, rule)}));
+      if (adjusted.some((product) => product.price > MAX_LIST_PRICE)) throw new AppError(400, "List price is too high", "PRICE_TOO_HIGH");
+      await this.assertPricesStayPositive(vendor, adjusted);
+
+      const changed = adjusted.filter((product, index) => product.price !== current[index]!.price);
+      if (changed.length === 0) return 0;
+      const updatedAt = Timestamp.now();
+      await this.products.bulkSetFields(changed.map(({_id, price}) => ({productId: String(_id), set: {price, updatedAt}, unset: []})));
+      await this.sync.requestVendorSync(vendorId);
+      return changed.length;
+    });
   }
 
   async deleteProduct(vendor: Vendor, productId: string): Promise<void> {
