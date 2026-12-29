@@ -39,7 +39,7 @@ export class CompanyService {
       throw new AppError(404, "User not found");
     }
     if (user.companyId) {
-      throw new AppError(400, "User already has a company");
+      throw new AppError(400, "User already has a company", "ALREADY_IN_COMPANY");
     }
 
     // Creator becomes admin
@@ -54,7 +54,11 @@ export class CompanyService {
 
     const insertedCompany = await this.companyRepo.create(company);
     const companyIdStr = insertedCompany._id.toHexString();
-    await this.userRepo.update(userId, { companyId: companyIdStr, role: keepSudo(user, "admin") } as any);
+    // Aynı anda gelen ikinci istek de yukarıdaki kontrolü geçmiş olabilir: kullanıcı bağlanamazsa bu firma sahipsiz kalmasın
+    if (!(await this.userRepo.joinCompany(userId, companyIdStr, keepSudo(user, "admin")))) {
+      await this.companyRepo.delete(companyIdStr);
+      throw new AppError(400, "User already has a company", "ALREADY_IN_COMPANY");
+    }
 
     // If a demo company exists, copy its entire tenant database into the new company's database
     try {
@@ -165,9 +169,11 @@ export class CompanyService {
     }
 
     // Accept logic - invite.companyId is string (hex)
+    if (!(await this.userRepo.joinCompany(userId, invite.companyId, keepSudo(user, "user")))) {
+      throw new AppError(400, "You are already in a company", "ALREADY_IN_COMPANY");
+    }
     await this.inviteRepo.updateStatus(inviteId, "accepted");
     await this.companyRepo.addUser(invite.companyId, userId);
-    await this.userRepo.update(userId, { companyId: invite.companyId, role: keepSudo(user, "user") });
 
     logger.info("Invite accepted", { inviteId, userId, companyId: invite.companyId });
   }

@@ -92,6 +92,23 @@ export class UserRepository {
     }
   }
 
+  /**
+   * Firması olmayan kullanıcıyı firmaya bağlar. Koşul ve yazma tek işlemdir: aynı anda gelen firma kurma ve
+   * davet kabul isteklerinden yalnızca ilki `true` alır.
+   */
+  async joinCompany(id: string, companyId: string, role: FIUser["role"]): Promise<boolean> {
+    try {
+      const result = await this.getCollection().updateOne(
+        {_id: id, companyId: {$in: [null, ""]}} as any,
+        {$set: {companyId, role}},
+      );
+      return result.modifiedCount > 0;
+    } catch (error) {
+      logger.error("Failed to attach user to company", error);
+      throw error;
+    }
+  }
+
   async delete(id: string): Promise<boolean> {
     try {
       const result = await this.getCollection().deleteOne({_id: id} as any);

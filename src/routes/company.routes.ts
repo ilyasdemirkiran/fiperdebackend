@@ -4,6 +4,7 @@ import {DemoDataService} from "@/services/demo-data.service";
 import {authMiddleware} from "@/middleware/auth";
 import {successResponse} from "@/utils/response";
 import {z} from "zod";
+import {companyNameInputSchema} from "@/types/company/company";
 import {phoneNumberSchema} from "@/types/phone_number";
 import {vatRateSchema} from "@/types/vat_rate";
 import {type Env} from "@/types/hono";
@@ -42,7 +43,7 @@ companyRoutes.get("/:id/logo/:type", async (c) => {
 companyRoutes.use("*", authMiddleware);
 
 const createCompanySchema = z.object({
-  name: z.string().min(2, "Şirket adı en az 2 karakter olmalıdır"),
+  name: companyNameInputSchema,
 });
 
 companyRoutes.post("/", async (c) => {
@@ -129,7 +130,7 @@ companyRoutes.delete("/demo-data", async (c) => {
 });
 
 const updateCompanyNameSchema = z.object({
-  name: z.string().min(2, "Şirket adı en az 2 karakter olmalıdır"),
+  name: companyNameInputSchema,
 });
 
 // PUT /companies/name - Update company name (admin only)

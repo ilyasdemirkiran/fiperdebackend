@@ -123,6 +123,22 @@ describe("AuthService", () => {
       ).rejects.toMatchObject({statusCode: 409});
     });
 
+    it("does not take the phone number when saving the password fails", async () => {
+      credRepo.setPassword!.mockRejectedValue(new Error("connection lost"));
+      await expect(
+        service.register({phoneNumber: "5551112233", name: "Ali", surname: "Veli", password: "secret1", companyName: "Perde"}),
+      ).rejects.toThrow("connection lost");
+      expect(userRepo.create).not.toHaveBeenCalled();
+    });
+
+    it("removes the saved password when the user cannot be created", async () => {
+      userRepo.create!.mockRejectedValue(new Error("connection lost"));
+      await expect(
+        service.register({phoneNumber: "5551112233", name: "Ali", surname: "Veli", password: "secret1", companyName: "Perde"}),
+      ).rejects.toThrow("connection lost");
+      expect(credRepo.delete).toHaveBeenCalledWith(credRepo.setPassword!.mock.calls[0]![0]);
+    });
+
     it("rejects an invalid phone number", async () => {
       expect(
         service.register({phoneNumber: "12", name: "Ali", surname: "Veli", password: "secret1", companyName: "X"}),

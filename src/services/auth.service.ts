@@ -127,16 +127,21 @@ export class AuthService {
       createdAt: Timestamp.now(),
     };
 
+    // Şifre kullanıcıdan önce yazılır: kayıt arada kesilirse numara alınmış olmaz, yeniden kaydolunabilir.
+    // Kullanıcı yazıldıktan sonra kesilirse (firma kurulurken) kişi yazdığı şifreyle girip devam eder.
+    const credentials = await this.credentialsRepo.setPassword(newUser._id, await hashSecret(data.password));
+
     try {
       await this.userRepo.create(newUser);
     } catch (error) {
+      await this.credentialsRepo
+        .delete(newUser._id)
+        .catch((e) => logger.error("Failed to remove credentials of an unfinished registration", e));
       if (isDuplicateKeyError(error)) {
         throw new AppError(409, "Bu telefon numarası zaten kayıtlı", "PHONE_NUMBER_ALREADY_EXISTS");
       }
       throw error;
     }
-
-    const credentials = await this.credentialsRepo.setPassword(newUser._id, await hashSecret(data.password));
 
     if (companyName) {
       const {CompanyService} = await import("./company.service");

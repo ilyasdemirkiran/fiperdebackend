@@ -63,6 +63,7 @@ describe("CompanyService Unit Tests", () => {
       findByPhoneNumber: mock(),
       findByCompanyId: mock(),
       update: mock(),
+      joinCompany: mock(async () => true),
     };
 
     companyService = new CompanyService(
@@ -95,7 +96,6 @@ describe("CompanyService Unit Tests", () => {
         isDemo: false,
       };
       (mockCompanyRepo.create as any).mockResolvedValue(createdCompany);
-      (mockUserRepo.update as any).mockResolvedValue(user);
 
       const demoCompanyId = new ObjectId();
       (mockCompanyRepo.findDemoCompany as any).mockResolvedValue({
@@ -108,10 +108,7 @@ describe("CompanyService Unit Tests", () => {
       const result = await companyService.createCompany("user-1", "Test Perde");
 
       expect(mockCompanyRepo.create).toHaveBeenCalled();
-      expect(mockUserRepo.update).toHaveBeenCalledWith("user-1", {
-        companyId: generatedId.toHexString(),
-        role: "admin",
-      });
+      expect(mockUserRepo.joinCompany).toHaveBeenCalledWith("user-1", generatedId.toHexString(), "admin");
       expect(mockCopyTenantDatabase).toHaveBeenCalledWith(
         demoCompanyId.toHexString(),
         generatedId.toHexString()
@@ -138,6 +135,20 @@ describe("CompanyService Unit Tests", () => {
         new AppError(400, "User already has a company")
       );
       expect(mockCompanyRepo.create).not.toHaveBeenCalled();
+    });
+
+    it("removes the company it inserted when a simultaneous request attached the user first", async () => {
+      (mockUserRepo.findById as any).mockResolvedValue({ _id: "user-1", role: "user" });
+      const generatedId = new ObjectId();
+      (mockCompanyRepo.create as any).mockResolvedValue({ _id: generatedId, name: "Second Co" });
+      (mockUserRepo.joinCompany as any).mockResolvedValue(false);
+
+      await expect(companyService.createCompany("user-1", "Second Co")).rejects.toMatchObject({
+        statusCode: 400,
+        code: "ALREADY_IN_COMPANY",
+      });
+      expect(mockCompanyRepo.delete).toHaveBeenCalledWith(generatedId.toHexString());
+      expect(mockCopyTenantDatabase).not.toHaveBeenCalled();
     });
 
     it("should succeed even if demo database copying fails", async () => {
@@ -356,7 +367,7 @@ describe("CompanyService Unit Tests", () => {
       await companyService.respondToInvite("user-1", "invite-1", true);
 
       expect(mockCompanyRepo.addUser).toHaveBeenCalledWith("comp-100", "user-1");
-      expect(mockUserRepo.update).toHaveBeenCalledWith("user-1", { companyId: "comp-100", role: "user" });
+      expect(mockUserRepo.joinCompany).toHaveBeenCalledWith("user-1", "comp-100", "user");
     });
 
     it("cancels an invite of a deleted company instead of attaching the user to it", async () => {
@@ -374,7 +385,25 @@ describe("CompanyService Unit Tests", () => {
       );
       await Promise.resolve();
       expect(mockCompanyRepo.addUser).not.toHaveBeenCalled();
-      expect(mockUserRepo.update).not.toHaveBeenCalled();
+      expect(mockUserRepo.joinCompany).not.toHaveBeenCalled();
+    });
+
+    it("leaves the invite pending when a simultaneous request attached the user first", async () => {
+      (mockInviteRepo.findById as any).mockResolvedValue({
+        _id: new ObjectId(),
+        status: "pending",
+        invitedUserId: "user-1",
+        companyId: "comp-100",
+      });
+      (mockUserRepo.findById as any).mockResolvedValue({ _id: "user-1", role: "user" });
+      (mockCompanyRepo.findById as any).mockResolvedValue({ _id: new ObjectId() });
+      (mockUserRepo.joinCompany as any).mockResolvedValue(false);
+
+      await expect(companyService.respondToInvite("user-1", "invite-1", true)).rejects.toMatchObject({
+        code: "ALREADY_IN_COMPANY",
+      });
+      expect(mockInviteRepo.updateStatus).not.toHaveBeenCalled();
+      expect(mockCompanyRepo.addUser).not.toHaveBeenCalled();
     });
 
     it("keeps the sudo role when a sudo accepts an invite", async () => {
@@ -389,7 +418,7 @@ describe("CompanyService Unit Tests", () => {
 
       await companyService.respondToInvite("sudo-1", "invite-1", true);
 
-      expect(mockUserRepo.update).toHaveBeenCalledWith("sudo-1", { companyId: "comp-100", role: "sudo" });
+      expect(mockUserRepo.joinCompany).toHaveBeenCalledWith("sudo-1", "comp-100", "sudo");
     });
 
     it("should reject invite properly when accept = false", async () => {
@@ -423,10 +452,7 @@ describe("CompanyService Unit Tests", () => {
 
       expect(mockInviteRepo.updateStatus).toHaveBeenCalledWith("invite-1", "accepted");
       expect(mockCompanyRepo.addUser).toHaveBeenCalledWith("comp-100", "user-1");
-      expect(mockUserRepo.update).toHaveBeenCalledWith("user-1", {
-        companyId: "comp-100",
-        role: "user",
-      });
+      expect(mockUserRepo.joinCompany).toHaveBeenCalledWith("user-1", "comp-100", "user");
     });
 
     it("should throw AppError(400) if user trying to accept is already in another company", async () => {

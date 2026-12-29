@@ -3,6 +3,7 @@ import {AuthService} from "@/services/auth.service";
 import {successResponse} from "@/utils/response";
 import {z} from "zod";
 import type {Env} from "@/types/hono";
+import {companyNameInputSchema} from "@/types/company/company";
 import {authMiddleware} from "@/middleware/auth";
 import {PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH} from "@/utils/password";
 
@@ -27,7 +28,8 @@ const registerSchema = z.object({
   name: nameSchema,
   surname: nameSchema,
   password: passwordSchema,
-  companyName: z.string().trim().max(120).optional(),
+  // Boş ad "gönderilmedi" sayılır: davetli numara firmasız kaydolur, davetsiz COMPANY_NAME_REQUIRED alır
+  companyName: z.preprocess((v) => (typeof v === "string" && !v.trim() ? undefined : v), companyNameInputSchema.optional()),
 });
 
 // POST /api/auth/register → { token, user }

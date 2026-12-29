@@ -2,6 +2,13 @@ import {z} from "zod";
 import {timestampSchema} from "@/types/timestamp";
 import {ObjectId} from "mongodb";
 
+/** Kullanıcının yazdığı firma adı (kayıt, firma kurma, ad değiştirme); baştaki ve sondaki boşluk sayılmaz */
+export const companyNameInputSchema = z
+  .string()
+  .trim()
+  .min(2, "Şirket adı en az 2 karakter olmalıdır")
+  .max(120, "Şirket adı en fazla 120 karakter olabilir");
+
 export const companySchema = z.object({
   _id: z.custom<ObjectId>(),
   name: z.string().min(2, "En az 2 karakter gereklidir."),
