@@ -476,6 +476,32 @@ describe("ProductService Unit Tests", () => {
       expect(mockProductRepo.update).toHaveBeenCalledTimes(2);
     });
 
+    it("rejects adding a product to the supplier's list or moving one into it", async () => {
+      const input = { name: "Yeni", price: 1, currency: "TRY" as const, vendorId };
+      for (const supplierLink of ["active", "own"]) {
+        (mockVendorRepo.findById as any).mockResolvedValue({ _id: new ObjectId(vendorId), name: "Kumaş", supplierLink });
+        await expect(productService.createProduct(companyId, input)).rejects.toMatchObject({ statusCode: 403, code: "SUPPLIER_MANAGED" });
+        for (const from of [undefined, new ObjectId()]) {
+          (mockProductRepo.findById as any).mockResolvedValue({ ...current, sourceProductId: undefined, vendorId: from });
+          await expect(productService.updateProduct(companyId, productId, { vendorId })).rejects.toMatchObject({ statusCode: 403, code: "SUPPLIER_MANAGED" });
+        }
+      }
+      expect(mockProductRepo.create).not.toHaveBeenCalled();
+      expect(mockProductRepo.update).not.toHaveBeenCalled();
+    });
+
+    it("accepts products again when the connection ended", async () => {
+      (mockVendorRepo.findById as any).mockResolvedValue({ _id: new ObjectId(vendorId), name: "Kumaş", supplierLink: "ended" });
+      await productService.createProduct(companyId, { name: "Yeni", price: 1, currency: "TRY", vendorId });
+      expect(mockProductRepo.create).toHaveBeenCalledTimes(1);
+    });
+
+    it("lets an old app resend the unchanged vendor of the dealer's own product", async () => {
+      (mockProductRepo.findById as any).mockResolvedValue({ ...current, sourceProductId: undefined });
+      await productService.updateProduct(companyId, productId, { price: 6, vendorId });
+      expect(mockProductRepo.update).toHaveBeenCalledTimes(1);
+    });
+
     it("marks them locked in lists and never returns the source id", async () => {
       mockVendorRepo.findSupplierManagedIds = mock(async () => new Set([vendorId]));
       (mockProductRepo.findAllForList as any).mockResolvedValue([current, { ...current, sourceProductId: undefined }]);

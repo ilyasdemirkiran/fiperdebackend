@@ -136,6 +136,13 @@ describe("VendorService Unit Tests", () => {
       expect(mockProductRepo.bulkCreate).not.toHaveBeenCalled();
     });
 
+    it("does not add products to a vendor managed by a supplier company", async () => {
+      (mockVendorRepo.findById as any).mockResolvedValue({ ...created, supplierLink: "active" });
+
+      await expect(vendorService.addProducts(companyId, vendorId, products)).rejects.toMatchObject({ statusCode: 403, code: "SUPPLIER_MANAGED" });
+      expect(mockProductRepo.bulkCreate).not.toHaveBeenCalled();
+    });
+
     it("does not add products to an unknown vendor", async () => {
       (mockVendorRepo.findById as any).mockResolvedValue(null);
 

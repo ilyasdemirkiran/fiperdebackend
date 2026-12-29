@@ -4,6 +4,7 @@ import { VendorPriceRateRepository } from "@/repositories/vendor-price-rate.repo
 import { ProductCategoryService } from "@/services/product-category.service";
 import type { Product } from "@/types/vendor/product/product";
 import { hasChanges } from "@/services/vendor-sync";
+import { assertAcceptsProducts } from "@/services/supplier-managed";
 import { isSupplierManaged, type Vendor } from "@/types/vendor/vendor";
 import { AppError } from "@/middleware/error-handler";
 import { logger } from "@/utils/logger";
@@ -145,6 +146,7 @@ export class ProductService {
       if (!vendor) {
         throw new AppError(404, "Vendor not found", "VENDOR_NOT_FOUND");
       }
+      assertAcceptsProducts(vendor);
       vendorName = vendor.name;
     }
 
@@ -234,6 +236,8 @@ export class ProductService {
       if (!vendor) {
         throw new AppError(404, "Vendor not found", "VENDOR_NOT_FOUND");
       }
+      // Eski uygulama değişmeyen tedarikçiyi de gönderir: yalnızca taşıma reddedilir
+      if (String(vendorId) !== String(current.vendorId ?? "")) assertAcceptsProducts(vendor);
       vendorName = vendor.name;
     }
 

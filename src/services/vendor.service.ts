@@ -14,6 +14,7 @@ import type { UserRole } from "@/types/user/fi_user";
 import { isAdmin } from "@/types/user/fi_user";
 import { Timestamp } from "firebase-admin/firestore";
 import { Binary, ObjectId } from "mongodb";
+import { assertAcceptsProducts } from "@/services/supplier-managed";
 import { hasChanges } from "@/services/vendor-sync";
 
 export type BulkProductInput = Pick<Product, "name" | "price" | "currency" | "description"> & {
@@ -103,6 +104,7 @@ export class VendorService {
   /** Kayıtlı tedarikçiye toplu ürün ekler; eklenen ürün sayısını döner */
   async addProducts(companyId: string, vendorId: string, products: BulkProductInput[]): Promise<number> {
     const vendor = await this.getVendor(companyId, vendorId);
+    assertAcceptsProducts(vendor);
     await this.assertCategories(companyId, products);
     return await this.insertProducts(companyId, vendorId, vendor.name, products);
   }
