@@ -66,6 +66,11 @@ export class ProductPhotoService {
     return await this.photos.listIds(owner);
   }
 
+  /** Ürün listeleri için: ürün kimliği → fotoğraf kimlikleri (fotoğrafsız ürün yoktur) */
+  async listByProduct(companyId?: string, productIds?: string[]): Promise<Map<string, string[]>> {
+    return await this.photos.listIdsByProduct(companyId, productIds);
+  }
+
   async add(owner: PhotoOwner, file: unknown): Promise<string> {
     if (!(file instanceof File) || file.size === 0 || file.size > MAX_UPLOAD_BYTES) throw invalidImage();
     const {image, thumbnail} = await preparePhoto(Buffer.from(await file.arrayBuffer()));

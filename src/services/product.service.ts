@@ -20,7 +20,12 @@ export type ProductListItem = Pick<Product, "_id" | "name" | "code" | "price" | 
   priceWithRate?: number;
   /** Ürünü tedarikçi firma güncelliyor: ad, kod, alış fiyatı, para birimi, açıklama ve tedarikçi değiştirilemez */
   locked?: true;
+  /** Fotoğraf kimlikleri; fotoğrafı yoksa yazılmaz */
+  photos?: string[];
 };
+
+const isManagedRow = (row: ProductListRow, managedVendorIds: Set<string>) =>
+  !!row.sourceProductId && !!row.vendorId && managedVendorIds.has(String(row.vendorId));
 
 const toListItem = (row: ProductListRow, rateMap: Map<string, number>, managedVendorIds: Set<string>): ProductListItem => {
   const item: ProductListItem = { _id: row._id, name: row.name, code: row.code, price: row.price, currency: row.currency };
@@ -29,7 +34,7 @@ const toListItem = (row: ProductListRow, rateMap: Map<string, number>, managedVe
   if (row.vendorId) item.vendorId = row.vendorId;
   if (row.description) item.description = row.description;
   if (row.categoryId) item.categoryId = row.categoryId;
-  if (row.sourceProductId && row.vendorId && managedVendorIds.has(String(row.vendorId))) item.locked = true;
+  if (isManagedRow(row, managedVendorIds)) item.locked = true;
   const rate = row.vendorId ? (rateMap.get(String(row.vendorId)) ?? 0) : 0;
   const priceWithRate = parseFloat((row.price * (1 + rate / 100)).toFixed(2));
   if (priceWithRate !== row.price) item.priceWithRate = priceWithRate;
@@ -49,14 +54,14 @@ export class ProductService {
   private priceRateRepository: VendorPriceRateRepository;
   private categoryService: Pick<ProductCategoryService, "assertExists">;
 
-  private photoService: Pick<ProductPhotoService, "list">;
+  private photoService: Pick<ProductPhotoService, "list" | "listByProduct">;
 
   constructor(
     repository?: ProductRepository,
     vendorRepository?: VendorRepository,
     priceRateRepository?: VendorPriceRateRepository,
     categoryService?: Pick<ProductCategoryService, "assertExists">,
-    photoService?: Pick<ProductPhotoService, "list">
+    photoService?: Pick<ProductPhotoService, "list" | "listByProduct">
   ) {
     this.repository = repository ?? new ProductRepository();
     this.vendorRepository = vendorRepository ?? new VendorRepository();
@@ -128,7 +133,27 @@ export class ProductService {
       this.vendorRepository.findSupplierManagedIds(companyId),
     ]);
     const rateMap = new Map(rates.map((r) => [String(r.vendorId), r.rate]));
-    return rows.map((row) => toListItem(row, rateMap, managedVendorIds));
+    return await this.toListItems(companyId, rows, rateMap, managedVendorIds);
+  }
+
+  /** Bağlı tedarikçinin ürününde fotoğraflar tedarikçinin kataloğundan, öbürlerinde firmanınkilerden gelir */
+  private async toListItems(
+    companyId: string,
+    rows: ProductListRow[],
+    rateMap: Map<string, number>,
+    managedVendorIds: Set<string>,
+    ownIds?: string[]
+  ): Promise<ProductListItem[]> {
+    const sourceIds = rows.filter((row) => isManagedRow(row, managedVendorIds)).map((row) => row.sourceProductId!);
+    const [own, supplier] = await Promise.all([
+      this.photoService.listByProduct(companyId, ownIds),
+      this.photoService.listByProduct(undefined, sourceIds),
+    ]);
+    return rows.map((row) => {
+      const item = toListItem(row, rateMap, managedVendorIds);
+      const photos = item.locked ? supplier.get(row.sourceProductId!) : own.get(String(row._id));
+      return photos ? { ...item, photos } : item;
+    });
   }
 
   /**
@@ -214,7 +239,7 @@ export class ProductService {
       this.buildRateMap(companyId, [vendorId]),
       this.vendorRepository.findSupplierManagedIds(companyId),
     ]);
-    return rows.map((row) => toListItem(row, rateMap, managedVendorIds));
+    return await this.toListItems(companyId, rows, rateMap, managedVendorIds, rows.map((row) => String(row._id)));
   }
 
   private async assertNotSupplierManaged(companyId: string, product: Product): Promise<void> {

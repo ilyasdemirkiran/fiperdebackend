@@ -167,10 +167,14 @@ export class SupplierService {
   async getCatalog(vendor: Vendor) {
     const vendorId = vendor._id!.toString();
     const [products, dealers] = await Promise.all([this.products.findByVendorId(vendorId), this.dealerLinks(vendor, ["active"])]);
+    const photos = await this.photos.listByProduct(undefined, products.map((product) => String(product._id)));
     const {_id, name, phone, city, district, address, description} = vendor;
     return {
       info: {_id: String(_id), name, phone, city, district, address, description},
-      products: products.map(toCatalogProduct),
+      products: products.map((product) => {
+        const photoIds = photos.get(String(product._id));
+        return {...toCatalogProduct(product), ...(photoIds && {photos: photoIds})};
+      }),
       activeDealerCount: dealers.length,
     };
   }

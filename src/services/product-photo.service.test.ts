@@ -82,4 +82,29 @@ describe("product photos", () => {
     expect(await productService.findByQrId(companyId, new ObjectId().toHexString())).toBeNull();
     expect(await productService.findByQrId(companyId, "bozuk")).toBeNull();
   });
+
+  it("lists the supplier's photos on a linked product and the company's own on the others", async () => {
+    const calls: any[] = [];
+    const photos = {
+      list: async () => [],
+      listByProduct: async (company?: string, ids?: string[]) => {
+        calls.push([company, ids]);
+        return new Map(company ? [[String(own._id), ["own"]], [String(linked._id), ["stale"]]] : [[sourceProductId, ["s1", "s2"]]]);
+      },
+    };
+    let managed = new Set([String(vendorId)]);
+    const bare = {_id: new ObjectId(), name: "Fotoğrafsız", price: 1, currency: "TRY"};
+    const productService = new ProductService(
+      {findAllForList: async () => [linked, own, bare]} as any,
+      {findSupplierManagedIds: async () => managed} as any,
+      {findAll: async () => []} as any,
+      {} as any,
+      photos
+    );
+    const list = async () => (await productService.listAllProductsForCompany(companyId)).map((p) => p.photos);
+    expect(await list()).toEqual([["s1", "s2"], ["own"], undefined]);
+    expect(calls).toEqual([[companyId, undefined], [undefined, [sourceProductId]]]);
+    managed = new Set();
+    expect(await list()).toEqual([["stale"], ["own"], undefined]);
+  });
 });

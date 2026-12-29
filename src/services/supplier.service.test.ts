@@ -164,10 +164,13 @@ describe("SupplierService", () => {
       findByCompanyId: async (id: string) => users.filter((u) => u.companyId === id),
     };
     const sync = new SupplierSyncService(links as any, vendorRepo as any, productRepo as any, companyRepo as any, [1, 1]);
-    service = new SupplierService(links as any, vendorRepo as any, productRepo as any, companyRepo as any, userRepo as any, {} as any, sync);
+    const photos = {listByProduct: async () => photoIds};
+    service = new SupplierService(links as any, vendorRepo as any, productRepo as any, companyRepo as any, userRepo as any, {} as any, sync, photos as any);
+    photoIds.clear();
     await service.setSupplier(supplierId, true);
   });
 
+  const photoIds = new Map<string, string[]>();
   const settled = async () => {
     for (let i = 0; i < 200; i++) {
       if (!links.rows.some((r) => r.status === "active" && r.syncStatus === "pending")) return;
@@ -235,6 +238,8 @@ describe("SupplierService", () => {
     const linkId = await connect(adminA, plusTwo);
     Object.assign(products.in(dealerA)[0], {salePrice: 30, vatRate: 20, categoryId: "tul"});
     const [product] = (await service.getCatalog(await catalog())).products;
+    photoIds.set(String(product!._id), ["f1", "f2"]);
+    expect((await service.getCatalog(await catalog())).products[0]).toMatchObject({photos: ["f1", "f2"]});
     await service.updateProduct(await catalog(), product!._id, {name: "Tül", code: "T1", price: 20, currency: "TRY"});
     await settled();
     expect(products.in(dealerA)[0]).toMatchObject({price: 22, salePrice: 30, vatRate: 20, categoryId: "tul"});

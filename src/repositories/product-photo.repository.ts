@@ -17,6 +17,24 @@ export class ProductPhotoRepository {
     return rows.map((row) => row._id.toHexString());
   }
 
+  /**
+   * Fotoğrafı olan ürünler ve fotoğraf kimlikleri, eklenme sırasıyla; `productIds` yoksa firmanın bütün ürünleri.
+   * Resimler belgenin içinde: sorgu yalnızca (productId, _id) indeksinden okunur.
+   */
+  async listIdsByProduct(companyId?: string, productIds?: string[]): Promise<Map<string, string[]>> {
+    const byProduct = new Map<string, string[]>();
+    if (productIds?.length === 0) return byProduct;
+    const rows = this.getCollection(companyId)
+      .find({productId: productIds ? {$in: productIds} : {$gt: ""}}, {projection: {_id: 1, productId: 1}})
+      .sort({productId: 1, _id: 1});
+    for await (const row of rows) {
+      const ids = byProduct.get(row.productId);
+      if (ids) ids.push(row._id.toHexString());
+      else byProduct.set(row.productId, [row._id.toHexString()]);
+    }
+    return byProduct;
+  }
+
   /** Boş yere yazar; yer kalmadıysa `null` */
   async add({productId, companyId}: PhotoOwner, image: Buffer, thumbnail: Buffer): Promise<string | null> {
     const collection = this.getCollection(companyId);
