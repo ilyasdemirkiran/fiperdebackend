@@ -109,7 +109,7 @@ export class SupplierSyncService {
     const copy = await this.writeVendor(link, master, companyId);
     const copyId = copy._id!.toString();
     const copies = await this.products.findByVendorId(copyId, companyId);
-    const plan = planProductSync(priced, copies, copy.name, {adoptUnlinked: !!link.merge});
+    const plan = planProductSync(priced, copies, copy.name, {adoptUnlinked: !!link.merge, syncCategory: true});
 
     const now = Timestamp.now();
     await this.products.bulkCreate(
@@ -119,6 +119,7 @@ export class SupplierSyncService {
         price: product.price,
         currency: product.currency,
         ...(product.description && {description: product.description}),
+        ...(product.categoryId && {categoryId: product.categoryId}),
         vendorName: copy.name,
         sourceProductId: product._id!.toString(),
         createdAt: now,

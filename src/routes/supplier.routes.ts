@@ -8,6 +8,7 @@ import {photoResponse, photoSize} from "@/routes/product-photo";
 import {phoneNumberSchema} from "@/types/phone_number";
 import {priceRuleSchema} from "@/types/supplier/supplier_link";
 import type {FIUser} from "@/types/user/fi_user";
+import {assignCatalogCategoriesSchema, catalogCategorySchema} from "@/types/vendor/product/product_category";
 import {vendorInputSchema, type Vendor} from "@/types/vendor/vendor";
 import {successResponse} from "@/utils/response";
 import {toResponse} from "@/utils/response-transformer";
@@ -32,7 +33,10 @@ supplierRoutes.use(
 /** Liste fiyatı kuruşa yuvarlanır; bir kuruşun altı reddedilir */
 const catalogProductSchema = createProductSchema
   .pick({name: true, code: true, currency: true, description: true})
-  .extend({price: z.coerce.number().min(0.01).max(1_000_000_000).transform((price) => Math.round(price * 100) / 100)});
+  .extend({
+    categoryId: catalogCategorySchema,
+    price: z.coerce.number().min(0.01).max(1_000_000_000).transform((price) => Math.round(price * 100) / 100),
+  });
 
 const bulkSchema = z.object({products: z.array(catalogProductSchema).min(1).max(2000)});
 
@@ -57,6 +61,11 @@ supplierRoutes.post("/products", async (c) => {
 supplierRoutes.post("/products/bulk", async (c) => {
   const {products} = bulkSchema.parse(await c.req.json());
   return c.json(successResponse({productCount: await service.addProducts(c.get("catalog"), products)}), 201);
+});
+
+supplierRoutes.post("/products/group", async (c) => {
+  const {assignments} = assignCatalogCategoriesSchema.parse(await c.req.json());
+  return c.json(successResponse({updated: await service.assignCategories(c.get("catalog"), assignments)}));
 });
 
 supplierRoutes.get("/products/:id", async (c) =>

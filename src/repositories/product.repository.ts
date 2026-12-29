@@ -204,8 +204,21 @@ export class ProductRepository {
     }
   }
 
-  /** Ürünleri gruba alır; null gruptan çıkarır. Değişen ürün sayısını döner. */
-  async setCategory(companyId: string, productIds: string[], categoryId: string | null): Promise<number> {
+  /** Ürünlerden biri verilen tedarikçilerin kaynağından mı geliyor */
+  async hasSourced(companyId: string, productIds: string[], vendorIds: string[]): Promise<boolean> {
+    const found = await this.getCollection(companyId).findOne(
+      {
+        _id: { $in: productIds.map((id) => new ObjectId(id)) },
+        vendorId: { $in: vendorIds.map((id) => new ObjectId(id)) },
+        sourceProductId: { $exists: true },
+      },
+      { projection: { _id: 1 } }
+    );
+    return !!found;
+  }
+
+  /** Ürünleri gruba alır; null gruptan çıkarır. Değişen ürün sayısını döner. `companyId` yoksa ana (tedarikçi) ürünler. */
+  async setCategory(companyId: string | undefined, productIds: string[], categoryId: string | null): Promise<number> {
     const result = await this.getCollection(companyId).updateMany(
       { _id: { $in: productIds.map((id) => new ObjectId(id)) } },
       categoryId === null ? { $unset: { categoryId: "" } } : { $set: { categoryId } }

@@ -18,7 +18,7 @@ import { ObjectId } from "mongodb";
  */
 export type ProductListItem = Pick<Product, "_id" | "name" | "code" | "price" | "currency" | "salePrice" | "vatRate" | "vendorId" | "description" | "categoryId"> & {
   priceWithRate?: number;
-  /** Ürünü tedarikçi firma güncelliyor: ad, kod, alış fiyatı, para birimi, açıklama ve tedarikçi değiştirilemez */
+  /** Ürünü tedarikçi firma güncelliyor: ad, kod, grup, alış fiyatı, para birimi, açıklama ve tedarikçi değiştirilemez */
   locked?: true;
   /** Fotoğraf kimlikleri; fotoğrafı yoksa yazılmaz */
   photos?: string[];
@@ -274,7 +274,7 @@ export class ProductService {
       throw new AppError(404, "Product not found", "PRODUCT_NOT_FOUND");
     }
     // Eski uygulama formun tamamını gönderir: değişmeyen kilitli alan sorun değil
-    const shared = { ...updates, ...(code !== undefined && { code }), ...(description !== undefined && { description }), ...(vendorId !== undefined && { vendorId }) };
+    const shared = { ...updates, ...(code !== undefined && { code }), ...(description !== undefined && { description }), ...(vendorId !== undefined && { vendorId }), ...(categoryId !== undefined && { categoryId }) };
     if (hasChanges(shared, current)) await this.assertNotSupplierManaged(companyId, current);
 
     let vendorName: string | undefined;

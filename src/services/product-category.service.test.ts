@@ -6,12 +6,14 @@ const companyId = "comp-1";
 
 describe("ProductCategoryService", () => {
   let rows: Map<string, ProductCategoryDb>;
-  let products: { setCategory: ReturnType<typeof mock>; clearCategory: ReturnType<typeof mock> };
+  let products: { setCategory: ReturnType<typeof mock>; clearCategory: ReturnType<typeof mock>; hasSourced: ReturnType<typeof mock> };
+  let managedVendorIds: Set<string>;
   let service: ProductCategoryService;
 
   beforeEach(() => {
     rows = new Map();
-    products = { setCategory: mock(async (_c: string, ids: string[]) => ids.length), clearCategory: mock(async () => {}) };
+    products = { setCategory: mock(async (_c: string, ids: string[]) => ids.length), clearCategory: mock(async () => {}), hasSourced: mock(async () => true) };
+    managedVendorIds = new Set();
     service = new ProductCategoryService(
       {
         findAll: async () => [...rows.values()].map((row) => ({ ...row })),
@@ -23,7 +25,8 @@ describe("ProductCategoryService", () => {
         },
         delete: async (_companyId, id) => void rows.delete(id),
       },
-      products as any
+      products as any,
+      { findSupplierManagedIds: async () => managedVendorIds }
     );
   });
 
@@ -126,6 +129,13 @@ describe("ProductCategoryService", () => {
 
     products.setCategory.mockClear();
     await expect(service.assign(companyId, [assignments[0]!, { categoryId: "yok", productIds: ["d"] }])).rejects.toMatchObject({ code: "CATEGORY_NOT_FOUND" });
+    expect(products.setCategory).not.toHaveBeenCalled();
+  });
+
+  it("does not regroup products managed by a linked supplier", async () => {
+    managedVendorIds.add("vendor-1");
+    await expect(service.assign(companyId, [{ categoryId: "tul", productIds: ["a"] }])).rejects.toMatchObject({ code: "SUPPLIER_MANAGED" });
+    expect(products.hasSourced).toHaveBeenCalledWith(companyId, ["a"], ["vendor-1"]);
     expect(products.setCategory).not.toHaveBeenCalled();
   });
 });

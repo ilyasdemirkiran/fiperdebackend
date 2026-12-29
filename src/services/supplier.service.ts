@@ -22,10 +22,16 @@ import {normalizePhoneNumber} from "@/types/phone_number";
 import type {PriceRule, SupplierLink} from "@/types/supplier/supplier_link";
 import {type FIUser, isAdmin} from "@/types/user/fi_user";
 import type {Product} from "@/types/vendor/product/product";
+import type {ProductCategoryAssignment} from "@/types/vendor/product/product_category";
 import type {Vendor} from "@/types/vendor/vendor";
 import {logger} from "@/utils/logger";
 
-export type CatalogProduct = Pick<Product, "name" | "price" | "currency"> & {code?: string | null; description?: string | null};
+export type CatalogProduct = Pick<Product, "name" | "price" | "currency"> & {
+  code?: string | null;
+  description?: string | null;
+  /** null / boş: grupsuz; güncellemede alan yoksa grup değişmez */
+  categoryId?: string | null;
+};
 type CatalogInfo = Pick<Vendor, "name" | "phone" | "city" | "district" | "address" | "description">;
 
 /** Tedarikçinin gördüğü perdeci satırı. Perdecinin kimliği, reddi ve başka hiçbir verisi yazılmaz. */
@@ -230,12 +236,13 @@ export class SupplierService {
     const vendorId = vendor._id!.toString();
     const now = Timestamp.now();
     const created = await this.products.bulkCreate(
-      products.map(({name, code, price, currency, description}) => ({
+      products.map(({name, code, price, currency, description, categoryId}) => ({
         name,
         price,
         currency,
         ...(code && {code}),
         ...(description && {description}),
+        ...(categoryId && {categoryId}),
         vendorName: vendor.name,
         createdAt: now,
       })),
@@ -248,14 +255,33 @@ export class SupplierService {
   async updateProduct(vendor: Vendor, productId: string, product: CatalogProduct): Promise<void> {
     await this.findOwnProduct(vendor, productId);
     await this.assertPricesStayPositive(vendor, [product]);
-    const {name, code, price, currency, description} = product;
+    const {name, code, price, currency, description, categoryId} = product;
     await this.products.update(
       productId,
-      {name, price, currency, ...(code && {code}), ...(description && {description}), updatedAt: Timestamp.now()},
+      {
+        name,
+        price,
+        currency,
+        ...(code && {code}),
+        ...(description && {description}),
+        ...(categoryId && {categoryId}),
+        updatedAt: Timestamp.now(),
+      },
       undefined,
-      [...(code ? [] : (["code"] as const)), ...(description ? [] : (["description"] as const))]
+      [...(code ? [] : (["code"] as const)), ...(description ? [] : (["description"] as const)), ...(categoryId || categoryId === undefined ? [] : (["categoryId"] as const))]
     );
     await this.sync.requestVendorSync(vendor._id!.toString());
+  }
+
+  /** Katalog ürünlerini topluca gruba alır (null: gruptan çıkarır); değişen ürün sayısını döner */
+  async assignCategories(vendor: Vendor, assignments: ProductCategoryAssignment[]): Promise<number> {
+    const vendorId = vendor._id!.toString();
+    const own = new Set((await this.products.findByVendorId(vendorId)).map((product) => String(product._id)));
+    if (assignments.some(({productIds}) => productIds.some((id) => !own.has(id.toLowerCase())))) throw notFound();
+    let count = 0;
+    for (const {categoryId, productIds} of assignments) count += await this.products.setCategory(undefined, productIds, categoryId);
+    await this.sync.requestVendorSync(vendorId);
+    return count;
   }
 
   async deleteProduct(vendor: Vendor, productId: string): Promise<void> {
@@ -499,13 +525,14 @@ export class SupplierService {
 const needsMergeChoice = (vendors: Vendor[], masterId: string, name: string): boolean =>
   !vendors.some((vendor) => vendor.sourceVendorId === masterId) && !!findMergeCandidate(vendors, name);
 
-const toCatalogProduct = ({_id, name, code, price, currency, description}: Product) => ({
+const toCatalogProduct = ({_id, name, code, price, currency, description, categoryId}: Product) => ({
   _id: String(_id),
   name,
   code,
   price,
   currency,
   description,
+  categoryId,
 });
 
 const toDealerRow = (link: StoredSupplierLink, companyName?: string): DealerRow => ({

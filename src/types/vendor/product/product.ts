@@ -19,7 +19,7 @@ export const productSchema = z.object({
   vendor: vendorSchema.optional(),
   vendorName: z.string().optional(),
   description: z.string().min(2, "Min 2 karakter").max(1000, "Max 1000 karakter").optional(),
-  /** Ürün grubu: hazır grubun anahtarı ("tul") ya da firmanın grubunun id'si. Firmaya özeldir, master senkronu dokunmaz. */
+  /** Ürün grubu: hazır grubun anahtarı ("tul") ya da firmanın grubunun id'si. Firmaya özeldir, master senkronu dokunmaz; bağlı tedarikçinin ürününde tedarikçiden gelir. */
   categoryId: z.string().optional(),
   /** Computed response field: price * (1 + rate/100). Not stored in DB. */
   priceWithRate: z.number().optional(),

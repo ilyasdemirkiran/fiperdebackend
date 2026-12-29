@@ -73,10 +73,11 @@ export function planProductSync(
   copyProducts: Product[],
   vendorName: string,
   /** Bağsız ürünler kod+adla eşleştirilsin mi. Tedarikçi bağlantılarında yalnızca "Birleştir" seçilen ilk aktarımda. */
-  options: { adoptUnlinked: boolean } = { adoptUnlinked: true }
+  options: { adoptUnlinked: boolean; /** Ürün grubu da master'dan gelsin (tedarikçi bağlantısı); yoksa firmanın grubu kalır */ syncCategory?: boolean } = { adoptUnlinked: true }
 ): ProductSyncPlan {
   const plan: ProductSyncPlan = { toCreate: [], toUpdate: [], toDelete: [] };
 
+  const fields = options.syncCategory ? ([...SYNCED_PRODUCT_FIELDS, "categoryId"] as const) : SYNCED_PRODUCT_FIELDS;
   const linked = new Map<string, Product[]>();
   const legacy = new Map<string, Product[]>();
   for (const copy of copyProducts) {
@@ -92,7 +93,7 @@ export function planProductSync(
       plan.toCreate.push(master);
       continue;
     }
-    const patch = diffFields<Product>(master, copy, SYNCED_PRODUCT_FIELDS);
+    const patch = diffFields<Product>(master, copy, fields);
     if (copy.vendorName !== vendorName) patch.set.vendorName = vendorName;
     if (copy.sourceProductId !== masterId) patch.set.sourceProductId = masterId;
     if (!isEmptyPatch(patch)) {

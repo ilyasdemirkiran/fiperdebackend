@@ -452,7 +452,7 @@ describe("ProductService Unit Tests", () => {
     });
 
     it("rejects a change to every shared field and the deletion", async () => {
-      for (const change of [{ name: "X" }, { code: null }, { price: 1 }, { currency: "USD" as const }, { description: "x" }, { vendorId: null }]) {
+      for (const change of [{ name: "X" }, { code: null }, { price: 1 }, { currency: "USD" as const }, { description: "x" }, { vendorId: null }, { categoryId: "stor" }]) {
         await expect(productService.updateProduct(companyId, productId, change)).rejects.toMatchObject({ statusCode: 403, code: "SUPPLIER_MANAGED" });
       }
       await expect(productService.deleteProduct(companyId, productId)).rejects.toMatchObject({ statusCode: 403 });

@@ -146,6 +146,8 @@ describe("SupplierService", () => {
       bulkDelete: async (ids: string[], _v: string, companyId?: string) =>
         products.data.set(companyId!, products.in(companyId).filter((p) => !ids.includes(String(p._id)))),
       update: async (id: string, set: any, companyId?: string, unset: string[] = []) => products.patch(id, set, unset, companyId),
+      setCategory: async (companyId: string | undefined, ids: string[], categoryId: string | null) =>
+        ids.filter((id) => products.patch(id, categoryId ? {categoryId} : {}, categoryId ? [] : ["categoryId"], companyId)).length,
       delete: async (id: string) => products.data.set("master", products.in().filter((p) => String(p._id) !== id)),
       clearSource: async (vendorId: string, companyId: string) => byVendor(vendorId, companyId).forEach((p) => delete p.sourceProductId),
     };
@@ -236,19 +238,41 @@ describe("SupplierService", () => {
   it("recalculates on a list price or rule change, keeping the dealer's own fields", async () => {
     await addTul();
     const linkId = await connect(adminA, plusTwo);
-    Object.assign(products.in(dealerA)[0], {salePrice: 30, vatRate: 20, categoryId: "tul"});
+    Object.assign(products.in(dealerA)[0], {salePrice: 30, vatRate: 20});
     const [product] = (await service.getCatalog(await catalog())).products;
     photoIds.set(String(product!._id), ["f1", "f2"]);
     expect((await service.getCatalog(await catalog())).products[0]).toMatchObject({photos: ["f1", "f2"]});
     await service.updateProduct(await catalog(), product!._id, {name: "Tül", code: "T1", price: 20, currency: "TRY"});
     await settled();
-    expect(products.in(dealerA)[0]).toMatchObject({price: 22, salePrice: 30, vatRate: 20, categoryId: "tul"});
+    expect(products.in(dealerA)[0]).toMatchObject({price: 22, salePrice: 30, vatRate: 20});
     await service.updateRule(await catalog(), linkId, {type: "percent", direction: "discount", value: 10});
     await settled();
     expect(pricesIn(dealerA)).toEqual([18]);
     await service.deleteProduct(await catalog(), product!._id);
     await settled();
     expect(pricesIn(dealerA)).toEqual([]);
+  });
+
+  it("sends the supplier's group to the dealers and keeps it when the field is missing", async () => {
+    await service.addProducts(await catalog(), [{name: "Işık", price: 10, currency: "TRY", categoryId: "stor"}, {name: "Kadife", price: 10, currency: "TRY"}]);
+    await connect(adminA, plusTwo);
+    const groups = () => Object.fromEntries(products.in(dealerA).map((p) => [p.name, p.categoryId]));
+    expect(groups()).toEqual({Işık: "stor", Kadife: undefined});
+
+    const [light, velvet] = products.in().map((p) => String(p._id));
+    await service.updateProduct(await catalog(), light!, {name: "Işık", price: 12, currency: "TRY"});
+    await settled();
+    expect(groups().Işık).toBe("stor");
+    await service.updateProduct(await catalog(), light!, {name: "Işık", price: 12, currency: "TRY", categoryId: null});
+    await settled();
+    expect(groups().Işık).toBeUndefined();
+
+    expect(await service.assignCategories(await catalog(), [{categoryId: "fon", productIds: [velvet!]}])).toBe(1);
+    await settled();
+    expect(groups()).toEqual({Işık: undefined, Kadife: "fon"});
+    const foreign = new ObjectId().toHexString();
+    await expect(service.assignCategories(await catalog(), [{categoryId: "tul", productIds: [light!, foreign]}])).rejects.toMatchObject({statusCode: 404});
+    expect(products.in().map((p) => p.categoryId)).toEqual([undefined, "fon"]);
   });
 
   it("rejects prices and rules that reach zero, naming the dealers or the products", async () => {

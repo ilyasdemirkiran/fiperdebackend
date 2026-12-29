@@ -77,6 +77,13 @@ export const SYSTEM_CATEGORIES: readonly Omit<ProductCategory, "system" | "hidde
   { id: "montaj", name: "Montaj / Dikim", unit: "piece" },
 ];
 
+export const isSystemCategoryId = (id: string) => SYSTEM_CATEGORIES.some((category) => category.id === id);
+
+/** Tedarikçinin kataloğunda yalnızca hazır grup seçilir: firmanın kendi grubu perdecilerde yoktur */
+const systemCategoryIdSchema = z.string().refine(isSystemCategoryId, "Geçersiz ürün grubu");
+/** null / boş: grupsuz; alan yoksa değişmez (grubu bilmeyen eski uygulama) */
+export const catalogCategorySchema = z.union([z.literal(""), systemCategoryIdSchema]).nullish();
+
 const nameSchema = z.string().trim().min(2, "Grup adı en az 2 karakter olmalı").max(50, "Grup adı en fazla 50 karakter olabilir");
 
 export const createProductCategorySchema = z.object({
@@ -115,3 +122,9 @@ export const assignProductCategoriesSchema = z.object({
     .max(200),
 });
 export type ProductCategoryAssignment = z.infer<typeof assignProductCategoriesSchema>["assignments"][number];
+
+/** Tedarikçinin kataloğunda toplu gruplama */
+export const assignCatalogCategoriesSchema = assignProductCategoriesSchema.refine(
+  ({ assignments }) => assignments.every(({ categoryId }) => categoryId === null || isSystemCategoryId(categoryId)),
+  "Geçersiz ürün grubu"
+);

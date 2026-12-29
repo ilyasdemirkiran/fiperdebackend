@@ -3,20 +3,20 @@ import { AppError } from "@/middleware/error-handler";
 import { runExclusive } from "@/middleware/serialize-writes";
 import { ProductCategoryRepository } from "@/repositories/product-category.repository";
 import { ProductRepository } from "@/repositories/product.repository";
+import { VendorRepository } from "@/repositories/vendor.repository";
 import {
   type CategoryUnit,
   type CreateProductCategoryInput,
   type ProductCategory,
   type ProductCategoryAssignment,
   type ProductCategoryDb,
+  isSystemCategoryId,
   SYSTEM_CATEGORIES,
   type UpdateProductCategoryInput,
 } from "@/types/vendor/product/product_category";
 
 /** Teklifte ve listede kullanılan varsayılan; grup pileli ama oranı yazılmamışsa */
 const DEFAULT_PLEAT = 2;
-
-const isSystemId = (id: string) => SYSTEM_CATEGORIES.some((c) => c.id === id);
 
 /** Ad karşılaştırması: boşluk ve Türkçe büyük/küçük harf farkı yok sayılır */
 const nameKey = (name: string) => name.trim().replace(/\s+/g, " ").toLocaleLowerCase("tr");
@@ -38,7 +38,8 @@ const ownOr = (own: number | null | undefined, base: number | undefined) => (own
 export class ProductCategoryService {
   constructor(
     private readonly repository: Pick<ProductCategoryRepository, "findAll" | "create" | "upsert" | "delete"> = new ProductCategoryRepository(),
-    private readonly productRepository: Pick<ProductRepository, "setCategory" | "clearCategory"> = new ProductRepository()
+    private readonly productRepository: Pick<ProductRepository, "setCategory" | "clearCategory" | "hasSourced"> = new ProductRepository(),
+    private readonly vendorRepository: Pick<VendorRepository, "findSupplierManagedIds"> = new VendorRepository()
   ) {}
 
   /** Hazır gruplar kendi sırasında, ardından firmanın grupları ada göre. Gizliler de gelir (`hidden`). */
@@ -65,7 +66,7 @@ export class ProductCategoryService {
       };
     });
     const custom = rows
-      .filter((row) => !isSystemId(row._id) && row.name)
+      .filter((row) => !isSystemCategoryId(row._id) && row.name)
       .map((row): ProductCategory => {
         const unit = row.unit ?? "piece";
         return { id: row._id, name: row.name!, system: false, unit, ...withPleat(unit, row.pleat), ...withMinSize(unit, row), hidden: row.hidden ?? false };
@@ -131,6 +132,12 @@ export class ProductCategoryService {
     for (const { categoryId } of assignments) {
       if (categoryId !== null) this.find(categories, categoryId);
     }
+    // Bağlı tedarikçinin ürününde grubu tedarikçi belirler
+    const managedVendorIds = [...(await this.vendorRepository.findSupplierManagedIds(companyId))];
+    const productIds = assignments.flatMap((assignment) => assignment.productIds);
+    if (managedVendorIds.length > 0 && (await this.productRepository.hasSourced(companyId, productIds, managedVendorIds))) {
+      throw new AppError(403, "Product is managed by the supplier", "SUPPLIER_MANAGED");
+    }
     let count = 0;
     for (const { categoryId, productIds } of assignments) {
       count += await this.productRepository.setCategory(companyId, productIds, categoryId);
@@ -140,7 +147,7 @@ export class ProductCategoryService {
 
   /** Grup firmada yoksa 400 (ürün kaydederken) */
   async assertExists(companyId: string, id: string): Promise<void> {
-    if (isSystemId(id)) return;
+    if (isSystemCategoryId(id)) return;
     const categories = await this.list(companyId);
     if (!categories.some((c) => c.id === id)) throw new AppError(400, "Product group not found", "CATEGORY_NOT_FOUND");
   }
