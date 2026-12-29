@@ -129,7 +129,7 @@ productRoutes.get("/qr/:qrId", async (c) => {
 });
 
 productRoutes.post("/:id/photos", async (c) => {
-  const owner = await photoService.editableOwnerOf(c.get("user").companyId!, c.req.param("id"));
+  const owner = await photoService.uploadOwnerOf(c.get("user").companyId!, c.req.param("id"));
   return c.json(successResponse({ id: await photoService.add(owner, (await c.req.formData()).get("file")) }), 201);
 });
 

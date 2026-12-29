@@ -2,6 +2,7 @@ import {ObjectId} from "mongodb";
 import sharp from "sharp";
 import {AppError} from "@/middleware/error-handler";
 import {type PhotoOwner, ProductPhotoRepository} from "@/repositories/product-photo.repository";
+import {CompanyRepository} from "@/repositories/company.repository";
 import {ProductRepository} from "@/repositories/product.repository";
 import {VendorRepository} from "@/repositories/vendor.repository";
 import {isSupplierManaged} from "@/types/vendor/vendor";
@@ -38,7 +39,8 @@ export class ProductPhotoService {
   constructor(
     private readonly photos: ProductPhotoRepository = new ProductPhotoRepository(),
     private readonly products: ProductRepository = new ProductRepository(),
-    private readonly vendors: VendorRepository = new VendorRepository()
+    private readonly vendors: VendorRepository = new VendorRepository(),
+    private readonly companies: Pick<CompanyRepository, "findById"> = new CompanyRepository()
   ) {}
 
   /**
@@ -59,6 +61,15 @@ export class ProductPhotoService {
   async editableOwnerOf(companyId: string, productId: string): Promise<PhotoOwner> {
     const {locked, ...owner} = await this.ownerOf(companyId, productId);
     if (locked) throw new AppError(403, "Product is managed by the supplier", "SUPPLIER_MANAGED");
+    return owner;
+  }
+
+  /** Fotoğrafı yalnızca tedarikçi firma ekler; perdeci eskiden eklediğini silebilir */
+  async uploadOwnerOf(companyId: string, productId: string): Promise<PhotoOwner> {
+    const owner = await this.editableOwnerOf(companyId, productId);
+    if (!(await this.companies.findById(companyId))?.isSupplier) {
+      throw new AppError(403, "Only supplier companies can add product photos", "SUPPLIER_ONLY");
+    }
     return owner;
   }
 

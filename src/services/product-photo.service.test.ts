@@ -16,6 +16,7 @@ describe("product photos", () => {
   let supplierLink: string | undefined;
   let added: any[];
   let full: boolean;
+  let isSupplier: boolean;
   let service: ProductPhotoService;
   const linked = {_id: new ObjectId(), vendorId, sourceProductId, name: "Tül", price: 10, currency: "TRY"};
   const own = {_id: new ObjectId(), name: "Bizim", price: 5, currency: "TRY"};
@@ -32,11 +33,12 @@ describe("product photos", () => {
     supplierLink = "active";
     added = [];
     full = false;
+    isSupplier = false;
     const repository = {
       add: async (owner: any, image: Buffer) => (full ? null : (added.push({owner, image}), "id")),
       listIds: async (owner: any) => [owner.companyId ? "own-photo" : "supplier-photo"],
     };
-    service = new ProductPhotoService(repository as any, products as any, {findById: async () => ({supplierLink})} as any);
+    service = new ProductPhotoService(repository as any, products as any, {findById: async () => ({supplierLink})} as any, {findById: async () => ({isSupplier})} as any);
   });
 
   it("reads a linked product's photos from the supplier and refuses changes", async () => {
@@ -48,6 +50,15 @@ describe("product photos", () => {
   it("gives the dealer its own photos after the link ends", async () => {
     supplierLink = "ended";
     expect(await service.editableOwnerOf(companyId, String(linked._id))).toEqual({productId: String(linked._id), companyId});
+  });
+
+  it("lets only supplier companies add photos, and never to a linked product", async () => {
+    const id = String(own._id);
+    await expect(service.uploadOwnerOf(companyId, id)).rejects.toMatchObject({statusCode: 403, code: "SUPPLIER_ONLY"});
+    expect(await service.editableOwnerOf(companyId, id)).toEqual({productId: id, companyId});
+    isSupplier = true;
+    expect(await service.uploadOwnerOf(companyId, id)).toEqual({productId: id, companyId});
+    await expect(service.uploadOwnerOf(companyId, String(linked._id))).rejects.toMatchObject({code: "SUPPLIER_MANAGED"});
   });
 
   it("does not find products of other companies or malformed ids", async () => {
