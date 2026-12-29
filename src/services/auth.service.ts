@@ -322,6 +322,8 @@ export class AuthService {
       }
     }
 
+    // Onay bekleyen katılma isteği yöneticide kalmasın
+    await this.inviteRepo.releaseJoinRequests(userId);
     await this.userRepo.delete(userId);
     await this.credentialsRepo.delete(userId);
 

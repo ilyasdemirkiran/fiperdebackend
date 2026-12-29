@@ -3,7 +3,8 @@ import {timestampSchema} from "@/types/timestamp";
 import {phoneNumberSchema} from "@/types/phone_number";
 import {ObjectId} from "mongodb";
 
-export const companyInviteStatusSchema = z.enum(["pending", "accepted", "rejected", "cancelled"]);
+/** `awaiting_approval`: davetli kabul etti, firma yöneticisinin onayını bekliyor (onaylanana kadar firmaya bağlı değildir) */
+export const companyInviteStatusSchema = z.enum(["pending", "awaiting_approval", "accepted", "rejected", "cancelled"]);
 export type CompanyInviteStatus = z.infer<typeof companyInviteStatusSchema>;
 
 export const companyInviteSchema = z.object({
@@ -16,6 +17,24 @@ export const companyInviteSchema = z.object({
   updatedAt: timestampSchema.optional(),
   status: companyInviteStatusSchema,
   companyName: z.string().optional(),
+  // Daveti kabul edip onay bekleyen hesap; yalnızca `awaiting_approval` ve sonrasında dolu
+  joinUserId: z.string().optional(),
+  joinRequestedAt: timestampSchema.optional(),
 });
 
 export type CompanyInvite = z.infer<typeof companyInviteSchema>;
+
+/** Yöneticinin gördüğü katılma isteği */
+export type JoinRequest = {
+  _id: string;
+  name: string;
+  surname: string;
+  phoneNumber: string;
+};
+
+/** Onay bekleyen kullanıcının kendi isteği */
+export type MyJoinRequest = {
+  _id: string;
+  companyName: string;
+  requestedAt: CompanyInvite["createdAt"];
+};

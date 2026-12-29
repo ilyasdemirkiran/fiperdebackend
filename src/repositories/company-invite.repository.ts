@@ -4,6 +4,8 @@ import {logger} from "@/utils/logger";
 import {Timestamp} from "firebase-admin/firestore";
 import {getCompanyInvitesCollection} from "@/repositories/collections/core.collections";
 
+const OPEN_STATUSES: CompanyInvite["status"][] = ["pending", "awaiting_approval"];
+
 export class CompanyInviteRepository {
   private getCollection(): Collection<CompanyInvite> {
     return getCompanyInvitesCollection();
@@ -29,7 +31,8 @@ export class CompanyInviteRepository {
     }
   }
 
-  async findPendingByPhoneAndCompany(
+  /** Aynı numaraya ikinci davet gitmesin: kabul edilip onay bekleyen davet de açıktır */
+  async findOpenByPhoneAndCompany(
     phone: string,
     companyId: string
   ): Promise<CompanyInvite | null> {
@@ -37,28 +40,80 @@ export class CompanyInviteRepository {
       const doc = await this.getCollection().findOne({
         invitedPhoneNumber: phone,
         companyId, // string
-        status: "pending",
+        status: {$in: OPEN_STATUSES},
       } as any);
       return doc as CompanyInvite | null;
     } catch (error) {
-      logger.error("Failed to find pending invite", error);
+      logger.error("Failed to find open invite", error);
       throw error;
     }
   }
 
-  async updateStatus(id: string, status: CompanyInvite["status"]): Promise<void> {
+  /**
+   * Durumu yalnızca davet hâlâ `from` durumundaysa değiştirir. Aynı anda gelen onay, ret ve vazgeçme
+   * isteklerinden yalnızca ilki `true` alır.
+   */
+  async changeStatus(
+    id: string,
+    from: CompanyInvite["status"],
+    to: CompanyInvite["status"],
+    set: Pick<Partial<CompanyInvite>, "joinUserId" | "joinRequestedAt"> = {},
+  ): Promise<boolean> {
     try {
-      await this.getCollection().updateOne(
-        {_id: new ObjectId(id)},
-        {
-          $set: {
-            status,
-            updatedAt: Timestamp.now()
-          }
-        }
+      const result = await this.getCollection().updateOne(
+        {_id: new ObjectId(id), status: from} as any,
+        {$set: {...set, status: to, updatedAt: Timestamp.now()}},
       );
+      return result.modifiedCount > 0;
     } catch (error) {
       logger.error("Failed to update invite status", error);
+      throw error;
+    }
+  }
+
+  async findJoinRequestByUserId(userId: string): Promise<CompanyInvite | null> {
+    try {
+      const doc = await this.getCollection().findOne(
+        {joinUserId: userId, status: "awaiting_approval"} as any,
+        {sort: {_id: -1}},
+      );
+      return doc as CompanyInvite | null;
+    } catch (error) {
+      logger.error("Failed to find join request by user", error);
+      throw error;
+    }
+  }
+
+  async findJoinRequestsByCompanyId(companyId: string): Promise<CompanyInvite[]> {
+    try {
+      const docs = await this.getCollection()
+        .find({companyId, status: "awaiting_approval"} as any)
+        .sort({_id: 1})
+        .toArray();
+      return docs as CompanyInvite[];
+    } catch (error) {
+      logger.error("Failed to find join requests by company", error);
+      throw error;
+    }
+  }
+
+  /**
+   * Kullanıcının onay bekleyen isteklerini geri alır; davet yeniden "bekliyor" olur, sonra yine kabul edilebilir.
+   * `exceptId`: yeni verilen istek, durur.
+   */
+  async releaseJoinRequests(userId: string, exceptId?: string): Promise<number> {
+    try {
+      const result = await this.getCollection().updateMany(
+        {
+          joinUserId: userId,
+          status: "awaiting_approval",
+          ...(exceptId && {_id: {$ne: new ObjectId(exceptId)}}),
+        } as any,
+        {$set: {status: "pending", updatedAt: Timestamp.now()}, $unset: {joinUserId: "", joinRequestedAt: ""}} as any,
+      );
+      return result.modifiedCount;
+    } catch (error) {
+      logger.error("Failed to release join requests", error);
       throw error;
     }
   }
@@ -77,11 +132,11 @@ export class CompanyInviteRepository {
     }
   }
 
-  /** Firma silinince bekleyen davetleri iptal eder: kabul edilirse kullanıcı olmayan firmaya bağlanıyordu */
-  async cancelPendingByCompanyId(companyId: string): Promise<number> {
+  /** Firma silinince bekleyen davetleri ve katılma isteklerini iptal eder: kabul edilirse kullanıcı olmayan firmaya bağlanıyordu */
+  async cancelOpenByCompanyId(companyId: string): Promise<number> {
     try {
       const result = await this.getCollection().updateMany(
-        {companyId, status: "pending"} as any,
+        {companyId, status: {$in: OPEN_STATUSES}} as any,
         {$set: {status: "cancelled", updatedAt: Timestamp.now()}},
       );
       return result.modifiedCount;

@@ -54,7 +54,7 @@ describe("AuthService", () => {
       clearResetCode: mock(async () => {}),
       delete: mock(async () => {}),
     };
-    inviteRepo = {findPendingByPhone: mock(async () => [])};
+    inviteRepo = {findPendingByPhone: mock(async () => []), releaseJoinRequests: mock(async () => 0)};
 
     service = new AuthService(
       userRepo as unknown as UserRepository,
@@ -308,6 +308,7 @@ describe("AuthService", () => {
       await service.deleteAccount("m");
 
       expect(removeUser).toHaveBeenCalledWith("c1", "m");
+      expect(inviteRepo.releaseJoinRequests).toHaveBeenCalledWith("m");
       expect(userRepo.delete).toHaveBeenCalledWith("m");
       expect(credRepo.delete).toHaveBeenCalledWith("m");
     });

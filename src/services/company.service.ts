@@ -6,7 +6,7 @@ import { VendorRepository } from "@/repositories/vendor.repository";
 import { AppError } from "@/middleware/error-handler";
 import { Timestamp } from "firebase-admin/firestore";
 import type { Company } from "@/types/company/company";
-import type { CompanyInvite } from "@/types/company/company_invite";
+import type { CompanyInvite, JoinRequest, MyJoinRequest } from "@/types/company/company_invite";
 import type { FIUser } from "@/types/user/fi_user";
 import { isAdmin } from "@/types/user/fi_user";
 import { logger } from "@/utils/logger";
@@ -60,6 +60,9 @@ export class CompanyService {
       throw new AppError(400, "User already has a company", "ALREADY_IN_COMPANY");
     }
 
+    // Başka bir firmada onay bekliyorduysa o istek düşer
+    await this.inviteRepo.releaseJoinRequests(userId);
+
     // If a demo company exists, copy its entire tenant database into the new company's database
     try {
       const demoCompany = await this.companyRepo.findDemoCompany();
@@ -103,8 +106,8 @@ export class CompanyService {
       throw new AppError(403, "User role cannot invite");
     }
 
-    // Check if already invited (pending)
-    const existingInvite = await this.inviteRepo.findPendingByPhoneAndCompany(phone, companyId);
+    // Check if already invited (pending or waiting for approval)
+    const existingInvite = await this.inviteRepo.findOpenByPhoneAndCompany(phone, companyId);
     if (existingInvite) {
       throw new AppError(400, "User already invited", "ALREADY_INVITED");
     }
@@ -129,6 +132,10 @@ export class CompanyService {
     return invite;
   }
 
+  /**
+   * Davetlinin yanıtı. Kabul firmaya bağlamaz: numaranın sahibi doğrulanmadığı için katılmayı
+   * firma yöneticisi onaylar (`respondToJoinRequest`).
+   */
   async respondToInvite(userId: string, inviteId: string, accept: boolean): Promise<void> {
     const invite = await this.inviteRepo.findById(inviteId);
     if (!invite) {
@@ -152,7 +159,7 @@ export class CompanyService {
     }
 
     if (!accept) {
-      await this.inviteRepo.updateStatus(inviteId, "rejected");
+      await this.changeInviteStatus(inviteId, "rejected");
       logger.info("Invite rejected", { inviteId, userId });
       return;
     }
@@ -164,18 +171,109 @@ export class CompanyService {
     // Firma silinmişse davet geçersiz: kabul edilirse kullanıcı olmayan bir firmaya bağlanırdı
     const company = await this.companyRepo.findById(invite.companyId);
     if (!company) {
-      await this.inviteRepo.updateStatus(inviteId, "cancelled");
+      await this.inviteRepo.changeStatus(inviteId, "pending", "cancelled");
       throw new AppError(404, "Company no longer exists", "COMPANY_NOT_FOUND");
     }
 
-    // Accept logic - invite.companyId is string (hex)
-    if (!(await this.userRepo.joinCompany(userId, invite.companyId, keepSudo(user, "user")))) {
-      throw new AppError(400, "You are already in a company", "ALREADY_IN_COMPANY");
-    }
-    await this.inviteRepo.updateStatus(inviteId, "accepted");
-    await this.companyRepo.addUser(invite.companyId, userId);
+    await this.changeInviteStatus(inviteId, "awaiting_approval", { joinUserId: userId, joinRequestedAt: Timestamp.now() });
+    // Aynı anda tek istek: başka firmada onay bekleniyorsa o düşer
+    await this.inviteRepo.releaseJoinRequests(userId, inviteId);
 
-    logger.info("Invite accepted", { inviteId, userId, companyId: invite.companyId });
+    logger.info("Invite accepted, waiting for approval", { inviteId, userId, companyId: invite.companyId });
+  }
+
+  private async changeInviteStatus(
+    inviteId: string,
+    to: "rejected" | "awaiting_approval",
+    set?: Pick<CompanyInvite, "joinUserId" | "joinRequestedAt">
+  ): Promise<void> {
+    if (!(await this.inviteRepo.changeStatus(inviteId, "pending", to, set))) {
+      throw new AppError(400, "Invite no longer pending", "INVITE_NOT_PENDING");
+    }
+  }
+
+  /** Kullanıcının onay bekleyen isteği; yoksa ya da firma silindiyse null */
+  async getMyJoinRequest(userId: string): Promise<MyJoinRequest | null> {
+    const invite = await this.inviteRepo.findJoinRequestByUserId(userId);
+    const company = invite && (await this.companyRepo.findById(invite.companyId));
+    if (!invite || !company) {
+      return null;
+    }
+    return {
+      _id: invite._id!.toHexString(),
+      companyName: company.name,
+      requestedAt: invite.joinRequestedAt ?? invite.createdAt,
+    };
+  }
+
+  /** Onay beklerken vazgeçme; davet durur, kullanıcı isterse yeniden kabul eder */
+  async withdrawJoinRequest(userId: string): Promise<void> {
+    const count = await this.inviteRepo.releaseJoinRequests(userId);
+    logger.info("Join request withdrawn", { userId, count });
+  }
+
+  /** Firmanın onay bekleyen istekleri (yalnızca yönetici) */
+  async getJoinRequests(requesterId: string): Promise<JoinRequest[]> {
+    const { companyId } = await this.requireCompanyAdmin(requesterId);
+    const invites = await this.inviteRepo.findJoinRequestsByCompanyId(companyId);
+    const requests = await Promise.all(
+      invites.map(async (invite): Promise<JoinRequest | null> => {
+        const user = invite.joinUserId ? await this.userRepo.findById(invite.joinUserId) : null;
+        // Hesabı silinmiş ya da bu arada başka firmaya girmiş kişi onaylanamaz
+        if (!user || user.companyId) {
+          return null;
+        }
+        return {
+          _id: invite._id!.toHexString(),
+          name: user.name,
+          surname: user.surname,
+          phoneNumber: user.phoneNumber,
+        };
+      })
+    );
+    return requests.filter((request) => request !== null);
+  }
+
+  /** Yönetici katılma isteğini onaylar ya da reddeder; kullanıcı ancak onayla firmaya bağlanır */
+  async respondToJoinRequest(requesterId: string, inviteId: string, approve: boolean): Promise<void> {
+    const { companyId } = await this.requireCompanyAdmin(requesterId);
+
+    const invite = await this.inviteRepo.findById(inviteId);
+    if (!invite) {
+      throw new AppError(404, "Join request not found", "JOIN_REQUEST_NOT_FOUND");
+    }
+    if (invite.companyId !== companyId) {
+      throw new AppError(403, "Join request belongs to another company");
+    }
+
+    // Kullanıcı bu arada vazgeçmiş ya da başka yönetici yanıtlamış olabilir: yalnızca hâlâ bekleyen istek değişir
+    if (!(await this.inviteRepo.changeStatus(inviteId, "awaiting_approval", approve ? "accepted" : "rejected"))) {
+      throw new AppError(400, "Join request no longer pending", "JOIN_REQUEST_NOT_PENDING");
+    }
+    if (!approve) {
+      logger.info("Join request rejected", { inviteId, requesterId, companyId });
+      return;
+    }
+
+    const userId = invite.joinUserId!;
+    const user = await this.userRepo.findById(userId);
+    if (!user || !(await this.userRepo.joinCompany(userId, companyId, keepSudo(user, "user")))) {
+      await this.inviteRepo.changeStatus(inviteId, "accepted", "cancelled");
+      throw user
+        ? new AppError(400, "User is already in a company", "ALREADY_IN_COMPANY")
+        : new AppError(404, "User not found", "JOIN_REQUEST_NOT_FOUND");
+    }
+    await this.companyRepo.addUser(companyId, userId);
+
+    logger.info("Join request approved", { inviteId, userId, requesterId, companyId });
+  }
+
+  private async requireCompanyAdmin(userId: string): Promise<{ companyId: string }> {
+    const user = await this.userRepo.findById(userId);
+    if (!user?.companyId || !isAdmin(user.role)) {
+      throw new AppError(403, "Only company admins can manage join requests");
+    }
+    return { companyId: user.companyId };
   }
 
   async getCompanyInvites(userId: string, companyId: string): Promise<CompanyInvite[]> {
@@ -453,7 +551,7 @@ export class CompanyService {
     await this.companyRepo.delete(companyId);
 
     // 4. Bekleyen davetler kabul edilirse kullanıcı silinmiş firmaya bağlanırdı
-    await this.inviteRepo.cancelPendingByCompanyId(companyId);
+    await this.inviteRepo.cancelOpenByCompanyId(companyId);
 
     logger.info("Company deleted", { companyId, deletedBy: userId });
   }

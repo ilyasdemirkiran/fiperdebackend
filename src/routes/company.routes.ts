@@ -112,6 +112,33 @@ companyRoutes.get("/my-invites", async (c) => {
   return c.json(successResponse(invites));
 });
 
+// GET /companies/my-join-request - The current user's join request waiting for approval, or null
+companyRoutes.get("/my-join-request", async (c) => {
+  return c.json(successResponse(await companyService.getMyJoinRequest(c.get("user")._id!)));
+});
+
+// DELETE /companies/my-join-request - Withdraw the waiting join request
+companyRoutes.delete("/my-join-request", async (c) => {
+  await companyService.withdrawJoinRequest(c.get("user")._id!);
+  return c.json(successResponse({success: true}));
+});
+
+// GET /companies/join-requests - Join requests waiting for approval (admin only)
+companyRoutes.get("/join-requests", async (c) => {
+  return c.json(successResponse(await companyService.getJoinRequests(c.get("user")._id!)));
+});
+
+const respondJoinRequestSchema = z.object({
+  approve: z.boolean(),
+});
+
+// POST /companies/join-requests/:id/respond - Approve or reject a join request (admin only)
+companyRoutes.post("/join-requests/:id/respond", async (c) => {
+  const {approve} = respondJoinRequestSchema.parse(await c.req.json());
+  await companyService.respondToJoinRequest(c.get("user")._id!, c.req.param("id"), approve);
+  return c.json(successResponse({success: true}));
+});
+
 // GET /companies/my-company - Get current user's company details
 companyRoutes.get("/my-company", async (c) => {
   const user = c.get("user");
