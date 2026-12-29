@@ -1,4 +1,5 @@
 import {Timestamp} from "firebase-admin/firestore";
+import {ObjectId} from "mongodb";
 import {AppError} from "@/middleware/error-handler";
 import {CompanyRepository} from "@/repositories/company.repository";
 import {ProductRepository} from "@/repositories/product.repository";
@@ -14,6 +15,7 @@ import {UserRepository} from "@/repositories/user.repository";
 import {VendorDocumentRepository} from "@/repositories/vendor-document.repository";
 import {VendorRepository} from "@/repositories/vendor.repository";
 import {productsBelowZero} from "@/services/supplier-price";
+import {type PhotoSize, ProductPhotoService} from "@/services/product-photo.service";
 import {findMergeCandidate, SupplierSyncService} from "@/services/supplier-sync.service";
 import type {Company} from "@/types/company/company";
 import {normalizePhoneNumber} from "@/types/phone_number";
@@ -61,7 +63,8 @@ export class SupplierService {
     private readonly companies: CompanyRepository = new CompanyRepository(),
     private readonly users: UserRepository = new UserRepository(),
     private readonly documents: VendorDocumentRepository = new VendorDocumentRepository(),
-    private readonly sync: SupplierSyncService = new SupplierSyncService()
+    private readonly sync: SupplierSyncService = new SupplierSyncService(),
+    private readonly photos: ProductPhotoService = new ProductPhotoService()
   ) {}
 
   // ========== TEDARİKÇİLİK (yönetim paneli) ==========
@@ -184,6 +187,40 @@ export class SupplierService {
     await this.sync.requestVendorSync(vendorId);
   }
 
+  /** Ürün detayı: karekod kimliği ürünün kendi kimliğidir, perdecilerdeki kopyada da aynıdır */
+  async getProductDetail(vendor: Vendor, productId: string) {
+    const product = await this.findOwnProduct(vendor, productId);
+    const [photos, dealers] = await Promise.all([this.photos.list({productId}), this.dealerLinks(vendor, ["active"])]);
+    return {product: {...toCatalogProduct(product), qrId: productId, photos}, activeDealerCount: dealers.length};
+  }
+
+  /** Karekoddaki ürün kullanıcının yönettiği katalogdaysa kimliği */
+  async findCatalogProductId(user: FIUser, qrId: string): Promise<string | undefined> {
+    if (!ObjectId.isValid(qrId) || !isAdmin(user.role)) return undefined;
+    const [company, product] = await Promise.all([this.companies.findById(user.companyId!), this.products.findById(qrId)]);
+    if (!company?.isSupplier || !product?.vendorId) return undefined;
+    const vendor = await this.vendors.findByOwnerCompanyId(user.companyId!);
+    return vendor && String(vendor._id) === String(product.vendorId) ? qrId : undefined;
+  }
+
+  async addPhoto(vendor: Vendor, productId: string, file: unknown): Promise<string> {
+    await this.findOwnProduct(vendor, productId);
+    const id = await this.photos.add({productId}, file);
+    await this.sync.requestVendorSync(vendor._id!.toString()); // perdecilerde açık ürün detayı yenilensin
+    return id;
+  }
+
+  async readPhoto(vendor: Vendor, productId: string, photoId: string, size: PhotoSize): Promise<Buffer> {
+    await this.findOwnProduct(vendor, productId);
+    return await this.photos.read({productId}, photoId, size);
+  }
+
+  async deletePhoto(vendor: Vendor, productId: string, photoId: string): Promise<void> {
+    await this.findOwnProduct(vendor, productId);
+    await this.photos.delete({productId}, photoId);
+    await this.sync.requestVendorSync(vendor._id!.toString());
+  }
+
   async addProducts(vendor: Vendor, products: CatalogProduct[]): Promise<number> {
     await this.assertPricesStayPositive(vendor, products);
     const vendorId = vendor._id!.toString();
@@ -224,7 +261,7 @@ export class SupplierService {
   }
 
   private async findOwnProduct(vendor: Vendor, productId: string): Promise<Product> {
-    const product = await this.products.findById(productId);
+    const product = ObjectId.isValid(productId) ? await this.products.findById(productId) : null;
     if (!product || String(product.vendorId) !== String(vendor._id)) throw notFound();
     return product;
   }

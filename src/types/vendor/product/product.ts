@@ -27,6 +27,10 @@ export const productSchema = z.object({
   sourceProductId: z.string().optional(),
   /** Hesaplanan yanıt alanı: ürünü tedarikçi firma güncelliyor, firma ortak alanları değiştiremez. Saklanmaz. */
   locked: z.boolean().optional(),
+  /** Hesaplanan yanıt alanı (ürün detayı): karekodda yazan kalıcı kimlik. Fiyat, ad, kod değişince değişmez. */
+  qrId: z.string().optional(),
+  /** Hesaplanan yanıt alanı (ürün detayı): fotoğraf kimlikleri, eklenme sırasıyla */
+  photos: z.array(z.string()).optional(),
   createdAt: timestampSchema,
   updatedAt: timestampSchema.optional(),
 });

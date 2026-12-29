@@ -4,11 +4,13 @@ import {z} from "zod";
 import {authMiddleware, requireCompany} from "@/middleware/auth";
 import {createProductSchema} from "@/routes/product.routes";
 import {SupplierService} from "@/services/supplier.service";
+import {photoResponse, photoSize} from "@/routes/product-photo";
 import {phoneNumberSchema} from "@/types/phone_number";
 import {priceRuleSchema} from "@/types/supplier/supplier_link";
 import type {FIUser} from "@/types/user/fi_user";
 import {vendorInputSchema, type Vendor} from "@/types/vendor/vendor";
 import {successResponse} from "@/utils/response";
+import {toResponse} from "@/utils/response-transformer";
 
 type SupplierEnv = {Variables: {user: FIUser; catalog: Vendor}};
 
@@ -55,6 +57,24 @@ supplierRoutes.post("/products", async (c) => {
 supplierRoutes.post("/products/bulk", async (c) => {
   const {products} = bulkSchema.parse(await c.req.json());
   return c.json(successResponse({productCount: await service.addProducts(c.get("catalog"), products)}), 201);
+});
+
+supplierRoutes.get("/products/:id", async (c) =>
+  c.json(successResponse(toResponse(await service.getProductDetail(c.get("catalog"), c.req.param("id")))))
+);
+
+supplierRoutes.post("/products/:id/photos", async (c) => {
+  const file = (await c.req.formData()).get("file");
+  return c.json(successResponse({id: await service.addPhoto(c.get("catalog"), c.req.param("id"), file)}), 201);
+});
+
+supplierRoutes.get("/products/:id/photos/:photoId", async (c) =>
+  photoResponse(await service.readPhoto(c.get("catalog"), c.req.param("id"), c.req.param("photoId"), photoSize(c.req.query("size"))))
+);
+
+supplierRoutes.delete("/products/:id/photos/:photoId", async (c) => {
+  await service.deletePhoto(c.get("catalog"), c.req.param("id"), c.req.param("photoId"));
+  return c.json(successResponse({}));
 });
 
 supplierRoutes.put("/products/:id", async (c) => {

@@ -305,6 +305,10 @@ async function createIndexesForCompany(database: Db) {
   const productsCollection = database.collection("products");
   await productsCollection.createIndex({ vendorId: 1 });
   await productsCollection.createIndex({ name: 1 });
+  // Karekod: tedarikçinin ürünü firmada kaynağının kimliğiyle aranır
+  await productsCollection.createIndex({ sourceProductId: 1 }, { sparse: true });
+  // Ürün başına en fazla 5 fotoğraf bu tekillikle korunur
+  await database.collection("product_photos").createIndex({ productId: 1, slot: 1 }, { unique: true });
 
   // Vendor document indexes
   const vendorDocumentsCollection = database.collection("vendor_documents");
@@ -341,6 +345,7 @@ async function createVendorIndexes(database: Db) {
   // Product indexes
   await productsCollection.createIndex({ vendorId: 1 });
   await productsCollection.createIndex({ name: 1 });
+  await database.collection("product_photos").createIndex({ productId: 1, slot: 1 }, { unique: true });
 
   // Attachment indexes
   await attachmentsCollection.createIndex({ vendorId: 1 });

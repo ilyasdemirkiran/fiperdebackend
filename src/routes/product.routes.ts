@@ -3,6 +3,10 @@ import { createMiddleware } from "hono/factory";
 import { etag, RETAINED_304_HEADERS } from "hono/etag";
 import { type Env } from "@/types/hono";
 import { ProductService } from "@/services/product.service";
+import { ProductPhotoService } from "@/services/product-photo.service";
+import { SupplierService } from "@/services/supplier.service";
+import { photoResponse, photoSize } from "@/routes/product-photo";
+import { AppError } from "@/middleware/error-handler";
 import { successResponse } from "@/utils/response";
 import {authMiddleware, requireCompany} from "@/middleware/auth";
 import { z } from "zod";
@@ -11,6 +15,9 @@ import { vatRateSchema } from "@/types/vat_rate";
 import { isEmpty } from "es-toolkit/compat";
 
 export const productRoutes = new Hono<Env>();
+
+const photoService = new ProductPhotoService();
+const supplierService = new SupplierService();
 
 let service: ProductService | null = null;
 
@@ -104,6 +111,37 @@ productRoutes.get("/vendor/:vendorId", ...listCache, async (c) => {
   const products = await getService().listProductsByVendor(user.companyId!, vendorId);
 
   return c.json(successResponse(products));
+});
+
+/**
+ * GET /api/products/qr/:qrId - Okutulan karekod. `product`: firmanın ürünü; `catalogProductId`: kullanıcı ürünün
+ * tedarikçisiyse kataloğundaki kimliği. İkisi de yoksa 404: ürünün başka firmada olup olmadığı söylenmez.
+ */
+productRoutes.get("/qr/:qrId", async (c) => {
+  const user = c.get("user");
+  const qrId = c.req.param("qrId").toLowerCase();
+  const [product, catalogProductId] = await Promise.all([
+    getService().findByQrId(user.companyId!, qrId),
+    supplierService.findCatalogProductId(user, qrId),
+  ]);
+  if (!product && !catalogProductId) throw new AppError(404, "Product not found", "PRODUCT_NOT_FOUND");
+  return c.json(successResponse({ product, catalogProductId }));
+});
+
+productRoutes.post("/:id/photos", async (c) => {
+  const owner = await photoService.editableOwnerOf(c.get("user").companyId!, c.req.param("id"));
+  return c.json(successResponse({ id: await photoService.add(owner, (await c.req.formData()).get("file")) }), 201);
+});
+
+productRoutes.get("/:id/photos/:photoId", async (c) => {
+  const owner = await photoService.ownerOf(c.get("user").companyId!, c.req.param("id"));
+  return photoResponse(await photoService.read(owner, c.req.param("photoId"), photoSize(c.req.query("size"))));
+});
+
+productRoutes.delete("/:id/photos/:photoId", async (c) => {
+  const owner = await photoService.editableOwnerOf(c.get("user").companyId!, c.req.param("id"));
+  await photoService.delete(owner, c.req.param("photoId"));
+  return c.json(successResponse({}));
 });
 
 // GET /api/products/:id - Get product detail (with vendor & priceWithRate)

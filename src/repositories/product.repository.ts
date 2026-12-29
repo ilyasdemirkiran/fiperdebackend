@@ -3,7 +3,7 @@ import { getDatabaseForCompany, getGlobalVendorDatabase } from "@/config/databas
 import type { Product } from "@/types/vendor/product/product";
 import type { Vendor } from "@/types/vendor/vendor";
 import { logger } from "@/utils/logger";
-import { getCompanyProductsCollection, getProductsCollection } from "@/repositories/collections/core.collections";
+import { getCompanyProductsCollection, getProductPhotosCollection, getProductsCollection } from "@/repositories/collections/core.collections";
 
 /**
  * Liste uçlarının (ürünler sayfası, tedarikçi detayı, teklife ürün ekleme) okuduğu alanlar.
@@ -288,6 +288,19 @@ export class ProductRepository {
     await this.getCollection(companyId).updateMany({ vendorId: new ObjectId(vendorId) }, { $unset: { sourceProductId: "" } });
   }
 
+  /** Karekodun gösterdiği ürün: firmanın kendi ürünü ya da tedarikçinin ürününün firmadaki kopyası */
+  async findByQrId(qrId: string, companyId: string): Promise<Product | null> {
+    return (
+      (await this.findById(qrId, companyId)) ??
+      (await this.getCollection(companyId).find({ sourceProductId: qrId }).sort({ _id: -1 }).limit(1).next())
+    );
+  }
+
+  /** Ürünle birlikte fotoğrafları da silinir (bütün silme yolları buradan geçer) */
+  private async deletePhotos(productIds: string[], companyId?: string): Promise<void> {
+    if (productIds.length > 0) await getProductPhotosCollection(companyId).deleteMany({ productId: { $in: productIds } });
+  }
+
   async delete(id: string, companyId?: string): Promise<boolean> {
     try {
       const collection = this.getCollection(companyId);
@@ -295,6 +308,7 @@ export class ProductRepository {
       const deleted = result.deletedCount > 0;
 
       if (deleted) {
+        await this.deletePhotos([id], companyId);
         logger.info("Product deleted", { productId: id, companyId });
       }
 
@@ -308,7 +322,10 @@ export class ProductRepository {
   async deleteByVendorId(vendorId: string, companyId?: string): Promise<number> {
     try {
       const collection = this.getCollection(companyId);
-      const result = await collection.deleteMany({ vendorId: new ObjectId(vendorId) });
+      const filter = { vendorId: new ObjectId(vendorId) };
+      const ids = await collection.find(filter, { projection: { _id: 1 } }).toArray();
+      const result = await collection.deleteMany(filter);
+      await this.deletePhotos(ids.map((product) => String(product._id)), companyId);
       logger.info("Products deleted for vendor", { vendorId, count: result.deletedCount, companyId });
       return result.deletedCount;
     } catch (error) {
@@ -345,7 +362,9 @@ export class ProductRepository {
       if (vendorId) {
         filter.vendorId = new ObjectId(vendorId);
       }
+      const ids = await collection.find(filter, { projection: { _id: 1 } }).toArray();
       const result = await collection.deleteMany(filter);
+      await this.deletePhotos(ids.map((product) => String(product._id)), companyId);
       logger.info("Products bulk deleted", { count: result.deletedCount, vendorId, companyId });
       return result.deletedCount;
     } catch (error) {

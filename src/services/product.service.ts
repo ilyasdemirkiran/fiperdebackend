@@ -6,6 +6,7 @@ import type { Product } from "@/types/vendor/product/product";
 import { hasChanges } from "@/services/vendor-sync";
 import { assertAcceptsProducts } from "@/services/supplier-managed";
 import { isSupplierManaged, type Vendor } from "@/types/vendor/vendor";
+import { ProductPhotoService } from "@/services/product-photo.service";
 import { AppError } from "@/middleware/error-handler";
 import { logger } from "@/utils/logger";
 import { Timestamp } from "firebase-admin/firestore";
@@ -35,22 +36,33 @@ const toListItem = (row: ProductListRow, rateMap: Map<string, number>, managedVe
   return item;
 };
 
+/**
+ * Karekodda yazan kimlik. Tedarikçiden gelen üründe tedarikçinin ürününün kimliğidir (etiket iki tarafta aynı),
+ * bağlantı bitse de değişmez.
+ */
+const productQrId = (product: Product & { vendor?: Vendor }): string =>
+  product.sourceProductId && product.vendor?.supplierLink ? product.sourceProductId : String(product._id);
+
 export class ProductService {
   private repository: ProductRepository;
   private vendorRepository: VendorRepository;
   private priceRateRepository: VendorPriceRateRepository;
   private categoryService: Pick<ProductCategoryService, "assertExists">;
 
+  private photoService: Pick<ProductPhotoService, "list">;
+
   constructor(
     repository?: ProductRepository,
     vendorRepository?: VendorRepository,
     priceRateRepository?: VendorPriceRateRepository,
-    categoryService?: Pick<ProductCategoryService, "assertExists">
+    categoryService?: Pick<ProductCategoryService, "assertExists">,
+    photoService?: Pick<ProductPhotoService, "list">
   ) {
     this.repository = repository ?? new ProductRepository();
     this.vendorRepository = vendorRepository ?? new VendorRepository();
     this.priceRateRepository = priceRateRepository ?? new VendorPriceRateRepository();
     this.categoryService = categoryService ?? new ProductCategoryService();
+    this.photoService = photoService ?? new ProductPhotoService();
   }
 
   /**
@@ -170,7 +182,7 @@ export class ProductService {
    * Get single product from company database
    */
   async getProduct(companyId: string, id: string): Promise<Product> {
-    const product = await this.repository.findEnrichedById(id, companyId);
+    const product = ObjectId.isValid(id) ? await this.repository.findEnrichedById(id, companyId) : null;
 
     if (!product) {
       throw new AppError(404, "Product not found", "PRODUCT_NOT_FOUND");
@@ -178,8 +190,18 @@ export class ProductService {
 
     const vendorHex = product.vendorId ? (product.vendorId.toHexString?.() ?? product.vendorId.toString?.() ?? "") : "";
     const rateMap = vendorHex ? await this.buildRateMap(companyId, [vendorHex]) : new Map();
-    const enriched = this.applyRates([product], rateMap)[0];
-    return enriched!;
+    const enriched = this.applyRates([product], rateMap)[0]!;
+    const productId = String(product._id);
+    const photos = await this.photoService.list(
+      enriched.locked ? { productId: product.sourceProductId! } : { productId, companyId }
+    );
+    return { ...enriched, qrId: productQrId(product), photos };
+  }
+
+  /** Okutulan karekodun firmadaki ürünü; yoksa `null` */
+  async findByQrId(companyId: string, qrId: string): Promise<Product | null> {
+    const product = ObjectId.isValid(qrId) ? await this.repository.findByQrId(qrId, companyId) : null;
+    return product ? await this.getProduct(companyId, String(product._id)) : null;
   }
 
   /**

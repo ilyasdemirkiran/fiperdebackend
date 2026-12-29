@@ -55,7 +55,8 @@ describe("ProductService Unit Tests", () => {
       mockProductRepo as ProductRepository,
       mockVendorRepo as VendorRepository,
       mockPriceRateRepo as VendorPriceRateRepository,
-      { assertExists: assertCategory }
+      { assertExists: assertCategory },
+      { list: async () => [] }
     );
   });
 

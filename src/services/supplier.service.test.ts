@@ -200,6 +200,17 @@ describe("SupplierService", () => {
     expect(await service.listDealers(await catalog())).toEqual([]);
   });
 
+  it("opens a scanned catalog product only for the supplier's own admin", async () => {
+    await addTul();
+    const productId = String(products.in()[0]._id);
+    expect(await service.findCatalogProductId(seller, productId)).toBe(productId);
+    expect(await service.findCatalogProductId({...seller, role: "user"}, productId)).toBeUndefined();
+    expect(await service.findCatalogProductId(adminA, productId)).toBeUndefined();
+    await service.setSupplier(dealerB, true);
+    expect(await service.findCatalogProductId(adminB, productId)).toBeUndefined();
+    await expect(service.addPhoto(await service.requireCatalog(adminB), productId, null)).rejects.toMatchObject({statusCode: 404});
+  });
+
   it("lets only admins of supplier companies in", async () => {
     await expect(service.requireCatalog(adminA)).rejects.toMatchObject({statusCode: 403});
     await expect(service.requireCatalog({...seller, role: "user"})).rejects.toMatchObject({statusCode: 403});

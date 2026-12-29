@@ -4,6 +4,7 @@ import type {Company} from "@/types/company/company";
 import type {FIUser} from "@/types/user/fi_user";
 import type {Vendor} from "@/types/vendor/vendor";
 import type {Product} from "@/types/vendor/product/product";
+import type {ProductPhoto} from "@/types/vendor/product/product_photo";
 import type {ProductCategoryDb} from "@/types/vendor/product/product_category";
 import type {CompanyInvite} from "@/types/company/company_invite";
 import type {SupplierLink} from "@/types/supplier/supplier_link";
@@ -31,6 +32,7 @@ export const CORE_COLLECTIONS = {
   },
   products: "products",
   productCategories: "product_categories",
+  productPhotos: "product_photos",
 };
 
 export function getCompaniesCollection(): Collection<Company> {
@@ -79,6 +81,12 @@ export function getProductsCollection(): Collection<Product> {
 
 export function getCompanyProductsCollection(companyId: string): Collection<Product> {
   return getDatabaseForCompany(companyId).collection<Product>(CORE_COLLECTIONS.products);
+}
+
+/** `companyId` yoksa tedarikçi kataloğunun ürün fotoğrafları */
+export function getProductPhotosCollection(companyId?: string): Collection<ProductPhoto> {
+  const database = companyId ? getDatabaseForCompany(companyId) : getGlobalVendorDatabase();
+  return database.collection<ProductPhoto>(CORE_COLLECTIONS.productPhotos);
 }
 
 export function getProductCategoriesCollection(companyId: string): Collection<ProductCategoryDb> {
