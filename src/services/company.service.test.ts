@@ -20,6 +20,7 @@ mock.module("@/config/database", () => ({
 }));
 
 const mockHandleCompanyDeletion = mock(async () => {});
+const mockSetSupplier = mock();
 
 describe("CompanyService Unit Tests", () => {
   let companyService: CompanyService;
@@ -31,6 +32,7 @@ describe("CompanyService Unit Tests", () => {
     // Silence console logging during test runs
     mockCopyTenantDatabase.mockReset();
     mockDropCompanyDatabase.mockReset();
+    mockSetSupplier.mockReset();
     spyOn(logger, "info").mockImplementation(() => {});
     spyOn(logger, "error").mockImplementation(() => {});
     spyOn(logger, "warn").mockImplementation(() => {});
@@ -41,6 +43,7 @@ describe("CompanyService Unit Tests", () => {
       findByIds: mock(),
       findDemoCompany: mock(),
       update: mock(),
+      bumpCatalogVersion: mock(),
       delete: mock(),
       addUser: mock(),
       removeUser: mock(),
@@ -75,7 +78,7 @@ describe("CompanyService Unit Tests", () => {
       mockCompanyRepo as CompanyRepository,
       mockInviteRepo as CompanyInviteRepository,
       mockUserRepo as UserRepository,
-      { handleCompanyDeletion: mockHandleCompanyDeletion }
+      { handleCompanyDeletion: mockHandleCompanyDeletion, setSupplier: mockSetSupplier }
     );
   });
 
@@ -638,6 +641,47 @@ describe("CompanyService Unit Tests", () => {
         companyId: undefined,
         role: "user",
       });
+    });
+  });
+
+  describe("supplier companies", () => {
+    const newCompany = { _id: new ObjectId(), name: "Kumaş" };
+
+    beforeEach(() => {
+      (mockUserRepo.findById as any).mockResolvedValue({ _id: "user-1", role: "user" });
+      (mockCompanyRepo.create as any).mockResolvedValue(newCompany);
+    });
+
+    it("opens a catalog-only supplier when chosen, and a normal company otherwise", async () => {
+      await companyService.createCompany("user-1", "Kumaş");
+      expect(mockSetSupplier).not.toHaveBeenCalled();
+
+      mockSetSupplier.mockResolvedValue({ ...newCompany, isSupplier: true, catalogOnly: true });
+      expect((await companyService.createCompany("user-1", "Kumaş", true)).catalogOnly).toBe(true);
+      expect(mockSetSupplier).toHaveBeenCalledWith(newCompany._id.toHexString(), true, true);
+    });
+
+    it("still creates the company when the catalog cannot be opened", async () => {
+      mockSetSupplier.mockRejectedValue(new Error("connection lost"));
+      expect(await companyService.createCompany("user-1", "Kumaş", true)).toEqual(newCompany as any);
+    });
+
+    it("lets only the admin of a supplier change the view", async () => {
+      const as = (role: string, isSupplier: boolean) => {
+        (mockUserRepo.findById as any).mockResolvedValue({ _id: "u", companyId: "comp-1", role });
+        (mockCompanyRepo.findById as any).mockResolvedValue({ ...newCompany, isSupplier });
+      };
+      as("user", true);
+      await expect(companyService.updateCatalogOnly("u", false)).rejects.toMatchObject({ statusCode: 403 });
+      as("admin", false);
+      await expect(companyService.updateCatalogOnly("u", false)).rejects.toMatchObject({ statusCode: 403 });
+      expect(mockCompanyRepo.update).not.toHaveBeenCalled();
+
+      as("admin", true);
+      (mockCompanyRepo.update as any).mockResolvedValue(newCompany);
+      await companyService.updateCatalogOnly("u", false);
+      expect(mockCompanyRepo.update).toHaveBeenCalledWith("comp-1", { catalogOnly: false });
+      expect(mockCompanyRepo.bumpCatalogVersion).toHaveBeenCalledWith("comp-1");
     });
   });
 

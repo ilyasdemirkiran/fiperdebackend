@@ -103,6 +103,7 @@ export class AuthService {
     surname: string;
     password: string;
     companyName?: string;
+    isSupplier?: boolean;
   }): Promise<AuthResult> {
     const phoneNumber = requirePhone(data.phoneNumber);
     const companyName = data.companyName?.trim();
@@ -145,7 +146,7 @@ export class AuthService {
 
     if (companyName) {
       const {CompanyService} = await import("./company.service");
-      await new CompanyService().createCompany(newUser._id, companyName);
+      await new CompanyService().createCompany(newUser._id, companyName, data.isSupplier);
     }
 
     const user = (await this.userRepo.findById(newUser._id)) ?? newUser;

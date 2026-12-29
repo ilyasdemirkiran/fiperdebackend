@@ -30,6 +30,8 @@ const registerSchema = z.object({
   password: passwordSchema,
   // Boş ad "gönderilmedi" sayılır: davetli numara firmasız kaydolur, davetsiz COMPANY_NAME_REQUIRED alır
   companyName: z.preprocess((v) => (typeof v === "string" && !v.trim() ? undefined : v), companyNameInputSchema.optional()),
+  // "Tedarikçiyim": yalnızca firma da kurulurken geçerlidir
+  isSupplier: z.boolean().optional(),
 });
 
 // POST /api/auth/register → { token, user }

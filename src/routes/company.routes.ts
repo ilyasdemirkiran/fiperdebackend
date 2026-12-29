@@ -44,14 +44,15 @@ companyRoutes.use("*", authMiddleware);
 
 const createCompanySchema = z.object({
   name: companyNameInputSchema,
+  isSupplier: z.boolean().optional(),
 });
 
 companyRoutes.post("/", async (c) => {
   const user = c.get("user");
   const body = await c.req.json();
-  const {name} = createCompanySchema.parse(body);
+  const {name, isSupplier} = createCompanySchema.parse(body);
 
-  const company = await companyService.createCompany(user._id!, name);
+  const company = await companyService.createCompany(user._id!, name, isSupplier);
 
   return c.json(successResponse(company), 201);
 });
@@ -180,6 +181,12 @@ companyRoutes.put("/default-vat", async (c) => {
   const {vatRate} = updateDefaultVatSchema.parse(await c.req.json());
   const company = await companyService.updateDefaultVatRate(user._id!, vatRate);
   return c.json(successResponse(company));
+});
+
+// PUT /companies/catalog-only - Tedarikçi firmada satış ekranlarını gizle / göster (supplier admin only)
+companyRoutes.put("/catalog-only", async (c) => {
+  const {catalogOnly} = z.object({catalogOnly: z.boolean()}).parse(await c.req.json());
+  return c.json(successResponse(await companyService.updateCatalogOnly(c.get("user")._id!, catalogOnly)));
 });
 
 // DELETE /companies/me - Delete company (owner only)

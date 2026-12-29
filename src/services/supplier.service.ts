@@ -66,17 +66,22 @@ export class SupplierService {
 
   // ========== TEDARİKÇİLİK (yönetim paneli) ==========
 
-  async setSupplier(companyId: string, isSupplier: boolean): Promise<Company> {
+  /** `catalogOnly` gönderilmezse görünüm değişmez; tedarikçilik kapanınca kalkar */
+  async setSupplier(companyId: string, isSupplier: boolean, catalogOnly?: boolean): Promise<Company> {
     const company = await this.companies.findById(companyId);
     if (!company) throw new AppError(404, "Company not found", "COMPANY_NOT_FOUND");
     if (isSupplier && company.isDemo) throw new AppError(400, "Demo company cannot be a supplier", "DEMO_COMPANY");
 
     if (isSupplier) await this.openCatalog(companyId, company.name);
-    const updated = await this.companies.update(companyId, {isSupplier});
+    const updated = await this.companies.update(
+      companyId,
+      {isSupplier, ...(isSupplier && catalogOnly !== undefined && {catalogOnly})},
+      isSupplier ? [] : ["catalogOnly"]
+    );
     if (!isSupplier) await this.closeAllLinks(companyId);
     // Açık uygulamalarda menü bir sonraki heartbeat'te güncellensin
     await this.companies.bumpCatalogVersion(companyId);
-    logger.info("Company supplier status updated", {companyId, isSupplier});
+    logger.info("Company supplier status updated", {companyId, isSupplier, catalogOnly});
     return updated!;
   }
 

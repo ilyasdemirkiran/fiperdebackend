@@ -25,8 +25,10 @@ export const companySchema = z.object({
   excludedFromStatistics: z.boolean().optional(),
   /** Firmanın varsayılan KDV'si (%): teklife eklenen ürünün ve tedarikçisinin KDV'si yoksa, manuel üründe KDV seçilmediyse */
   defaultVatRate: z.number().min(0).max(100).optional(),
-  /** Tedarikçi firma: kataloğunu yönetir, bağlandığı perdecilere özel fiyatla sunar. Yalnızca yönetim panelinden açılır. */
+  /** Tedarikçi firma: kataloğunu yönetir, bağlandığı perdecilere özel fiyatla sunar. Kayıtta seçilir; sonra yalnızca yönetim panelinden değişir. */
   isSupplier: z.boolean().optional(),
+  /** Tedarikçi firmada satış ekranları gizlidir ("Sadece katalog"); yoksa bütün ekranlar görünür */
+  catalogOnly: z.boolean().optional(),
   /** Kayıtta kopyalanan örnek kayıtlar firma tarafından silindi (bir kez yapılır) */
   demoDataDeletedAt: timestampSchema.optional(),
 });

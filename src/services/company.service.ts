@@ -22,13 +22,13 @@ export class CompanyService {
   private companyRepo: CompanyRepository;
   private inviteRepo: CompanyInviteRepository;
   private userRepo: UserRepository;
-  private supplierService: Pick<SupplierService, "handleCompanyDeletion">;
+  private supplierService: Pick<SupplierService, "handleCompanyDeletion" | "setSupplier">;
 
   constructor(
     companyRepo?: CompanyRepository,
     inviteRepo?: CompanyInviteRepository,
     userRepo?: UserRepository,
-    supplierService?: Pick<SupplierService, "handleCompanyDeletion">
+    supplierService?: Pick<SupplierService, "handleCompanyDeletion" | "setSupplier">
   ) {
     this.companyRepo = companyRepo ?? new CompanyRepository();
     this.inviteRepo = inviteRepo ?? new CompanyInviteRepository();
@@ -36,7 +36,8 @@ export class CompanyService {
     this.supplierService = supplierService ?? new SupplierService();
   }
 
-  async createCompany(userId: string, name: string): Promise<Company> {
+  /** `isSupplier`: kurarken "Tedarikçiyim" seçildi; firma "Sadece katalog" görünümünde tedarikçi olur */
+  async createCompany(userId: string, name: string, isSupplier = false): Promise<Company> {
     const user = await this.userRepo.findById(userId);
     if (!user) {
       throw new AppError(404, "User not found");
@@ -82,8 +83,17 @@ export class CompanyService {
       logger.error("Failed to copy demo company database during company creation", err, { companyId: companyIdStr });
     }
 
-    logger.info("Company created", { companyId: companyIdStr, userId });
-    return insertedCompany;
+    logger.info("Company created", { companyId: companyIdStr, userId, isSupplier });
+    if (!isSupplier) return insertedCompany;
+
+    // Örnek kayıtlar kopyalandıktan sonra: katalog firmanın veritabanına da yazılır
+    try {
+      return await this.supplierService.setSupplier(companyIdStr, true, true);
+    } catch (err) {
+      // Firma kuruldu, kayıt yarıda kalmasın; tedarikçilik panelden açılabilir
+      logger.error("Failed to open the catalog of a new supplier company", err, { companyId: companyIdStr });
+      return insertedCompany;
+    }
   }
 
   async inviteUser(
@@ -463,6 +473,26 @@ export class CompanyService {
 
     await this.inviteRepo.delete(inviteId);
     logger.info("Invite deleted", { inviteId, requesterId });
+  }
+
+  /** Tedarikçinin görünümü: `true` satış ekranlarını gizler. Tedarikçi firmanın yöneticisi değiştirir, veri silinmez */
+  async updateCatalogOnly(userId: string, catalogOnly: boolean): Promise<Company> {
+    const user = await this.userRepo.findById(userId);
+    const company = user?.companyId && isAdmin(user.role) ? await this.companyRepo.findById(user.companyId) : null;
+    if (!company?.isSupplier) {
+      throw new AppError(403, "Only supplier admins can do this", "SUPPLIER_ONLY");
+    }
+
+    const companyId = user!.companyId!;
+    const updated = await this.companyRepo.update(companyId, { catalogOnly });
+    if (!updated) {
+      throw new AppError(404, "Company not found");
+    }
+    // Ekibin açık ekranları bir sonraki heartbeat'te güncellensin
+    await this.companyRepo.bumpCatalogVersion(companyId);
+
+    logger.info("Supplier view updated", { companyId, catalogOnly, userId });
+    return updated;
   }
 
   /** Firmanın varsayılan KDV'si (yalnızca yönetici); null kaldırır */

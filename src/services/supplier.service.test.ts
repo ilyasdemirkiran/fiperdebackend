@@ -152,7 +152,11 @@ describe("SupplierService", () => {
     const companyRepo = {
       findById: async (id: string) => companies.get(id) ?? null,
       findByIds: async (ids: string[]) => ids.flatMap((id) => companies.get(id) ?? []),
-      update: async (id: string, set: any) => Object.assign(companies.get(id), set),
+      update: async (id: string, set: any, unset: string[] = []) => {
+        const company = Object.assign(companies.get(id), set);
+        for (const field of unset) delete company[field];
+        return company;
+      },
       bumpCatalogVersion: async (id: string) => void bumps.push(id),
     };
     const userRepo = {
@@ -410,6 +414,15 @@ describe("SupplierService", () => {
     expect((await service.getCatalog(await catalog())).products).toHaveLength(1);
     expect(await service.countActiveDealers(supplierId)).toBe(0);
     expect(vendors.in(supplierId)).toHaveLength(1);
+  });
+
+  it("keeps the chosen view until the company stops being a supplier", async () => {
+    expect(companies.get(supplierId).catalogOnly).toBeUndefined();
+    await service.setSupplier(supplierId, true, true);
+    await service.setSupplier(supplierId, true);
+    expect(companies.get(supplierId).catalogOnly).toBe(true);
+    await service.setSupplier(supplierId, false);
+    expect(companies.get(supplierId).catalogOnly).toBeUndefined();
   });
 
   it("does not reach another supplier's products and connections", async () => {
