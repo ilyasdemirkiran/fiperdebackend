@@ -25,6 +25,8 @@ export const productSchema = z.object({
   priceWithRate: z.number().optional(),
   /** Firma kopyasında: kopyalandığı master ürünün id'si. */
   sourceProductId: z.string().optional(),
+  /** Hesaplanan yanıt alanı: ürünü tedarikçi firma güncelliyor, firma ortak alanları değiştiremez. Saklanmaz. */
+  locked: z.boolean().optional(),
   createdAt: timestampSchema,
   updatedAt: timestampSchema.optional(),
 });

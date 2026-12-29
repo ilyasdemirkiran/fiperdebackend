@@ -45,6 +45,10 @@ export function diffFields<T extends Record<string, any>>(
   return patch;
 }
 
+/** Gönderilen alanlardan biri kayıttakinden farklı mı (boş, null ve yok aynı sayılır) */
+export const hasChanges = (updates: Record<string, unknown>, current: Record<string, any>): boolean =>
+  Object.entries(updates).some(([field, value]) => String(value ?? "") !== String(current[field] ?? ""));
+
 export const isEmptyPatch = (patch: FieldPatch<unknown>) =>
   Object.keys(patch.set as object).length === 0 && patch.unset.length === 0;
 
@@ -67,7 +71,9 @@ export type ProductSyncPlan = {
 export function planProductSync(
   masterProducts: Product[],
   copyProducts: Product[],
-  vendorName: string
+  vendorName: string,
+  /** Bağsız ürünler kod+adla eşleştirilsin mi. Tedarikçi bağlantılarında yalnızca "Birleştir" seçilen ilk aktarımda. */
+  options: { adoptUnlinked: boolean } = { adoptUnlinked: true }
 ): ProductSyncPlan {
   const plan: ProductSyncPlan = { toCreate: [], toUpdate: [], toDelete: [] };
 
@@ -81,7 +87,7 @@ export function planProductSync(
 
   for (const master of masterProducts) {
     const masterId = master._id!.toString();
-    const copy = linked.get(masterId)?.shift() ?? legacy.get(productKey(master))?.shift();
+    const copy = linked.get(masterId)?.shift() ?? (options.adoptUnlinked ? legacy.get(productKey(master))?.shift() : undefined);
     if (!copy) {
       plan.toCreate.push(master);
       continue;

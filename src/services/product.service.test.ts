@@ -36,12 +36,13 @@ describe("ProductService Unit Tests", () => {
       create: mock(),
       update: mock(),
       delete: mock(),
-      exists: mock(),
+      findById: mock(),
     };
 
     mockVendorRepo = {
       findAll: mock(),
       findById: mock(),
+      findSupplierManagedIds: mock(async () => new Set<string>()),
     };
 
     mockPriceRateRepo = {
@@ -60,7 +61,7 @@ describe("ProductService Unit Tests", () => {
 
   describe("product group", () => {
     beforeEach(() => {
-      (mockProductRepo.exists as any).mockResolvedValue(true);
+      (mockProductRepo.findById as any).mockResolvedValue({ _id: productId, name: "Eski" });
       (mockProductRepo.update as any).mockImplementation(async (_id: string, u: any) => u);
       (mockProductRepo.create as any).mockImplementation(async (p: any) => p);
     });
@@ -143,7 +144,7 @@ describe("ProductService Unit Tests", () => {
 
   describe("sale price and VAT", () => {
     beforeEach(() => {
-      (mockProductRepo.exists as any).mockResolvedValue(true);
+      (mockProductRepo.findById as any).mockResolvedValue({ _id: productId, name: "Eski" });
       (mockProductRepo.update as any).mockImplementation(async (_id: string, u: any) => u);
       (mockProductRepo.create as any).mockImplementation(async (p: any) => p);
     });
@@ -183,7 +184,7 @@ describe("ProductService Unit Tests", () => {
 
   describe("optional product code", () => {
     beforeEach(() => {
-      (mockProductRepo.exists as any).mockResolvedValue(true);
+      (mockProductRepo.findById as any).mockResolvedValue({ _id: productId, name: "Eski" });
       (mockProductRepo.update as any).mockImplementation(async (_id: string, u: any) => u);
       (mockProductRepo.create as any).mockImplementation(async (p: any) => p);
     });
@@ -211,7 +212,7 @@ describe("ProductService Unit Tests", () => {
 
   describe("clearing the vendor and the description on update", () => {
     beforeEach(() => {
-      (mockProductRepo.exists as any).mockResolvedValue(true);
+      (mockProductRepo.findById as any).mockResolvedValue({ _id: productId, name: "Eski" });
       (mockProductRepo.update as any).mockImplementation(async (_id: string, u: any) => u);
     });
     const lastCall = () => (mockProductRepo.update as any).mock.lastCall;
@@ -387,7 +388,7 @@ describe("ProductService Unit Tests", () => {
 
   describe("updateProduct", () => {
     it("should throw AppError(404) if product to update does not exist", async () => {
-      (mockProductRepo.exists as any).mockResolvedValue(false);
+      (mockProductRepo.findById as any).mockResolvedValue(null);
 
       expect(
         productService.updateProduct(companyId, "missing", { name: "Yeni" })
@@ -395,7 +396,7 @@ describe("ProductService Unit Tests", () => {
     });
 
     it("should throw AppError(404) if updated vendorId does not exist", async () => {
-      (mockProductRepo.exists as any).mockResolvedValue(true);
+      (mockProductRepo.findById as any).mockResolvedValue({ _id: productId, name: "Eski" });
       (mockVendorRepo.findById as any).mockResolvedValue(null);
 
       expect(
@@ -404,7 +405,7 @@ describe("ProductService Unit Tests", () => {
     });
 
     it("should successfully update product and return updated entity", async () => {
-      (mockProductRepo.exists as any).mockResolvedValue(true);
+      (mockProductRepo.findById as any).mockResolvedValue({ _id: productId, name: "Eski" });
       (mockProductRepo.update as any).mockResolvedValue({
         _id: new ObjectId(productId),
         name: "Güncel Perde",
@@ -423,7 +424,7 @@ describe("ProductService Unit Tests", () => {
 
   describe("deleteProduct", () => {
     it("should throw AppError(404) if product does not exist", async () => {
-      (mockProductRepo.exists as any).mockResolvedValue(false);
+      (mockProductRepo.findById as any).mockResolvedValue(null);
 
       expect(productService.deleteProduct(companyId, "missing")).rejects.toThrow(
         new AppError(404, "Product not found", "PRODUCT_NOT_FOUND")
@@ -431,11 +432,58 @@ describe("ProductService Unit Tests", () => {
     });
 
     it("should delete product successfully", async () => {
-      (mockProductRepo.exists as any).mockResolvedValue(true);
+      (mockProductRepo.findById as any).mockResolvedValue({ _id: productId, name: "Eski" });
       (mockProductRepo.delete as any).mockResolvedValue(true);
 
       await expect(productService.deleteProduct(companyId, productId)).resolves.toBeUndefined();
       expect(mockProductRepo.delete).toHaveBeenCalledWith(productId, companyId);
+    });
+  });
+
+  describe("products managed by a supplier company", () => {
+    const current = { _id: productId, name: "Tül", code: "T1", price: 12, currency: "TRY", vendorId: new ObjectId(vendorId), sourceProductId: "m1" };
+
+    beforeEach(() => {
+      (mockProductRepo.findById as any).mockResolvedValue(current);
+      (mockProductRepo.update as any).mockImplementation(async (_id: string, u: any) => u);
+      (mockProductRepo.delete as any).mockResolvedValue(true);
+      (mockVendorRepo.findById as any).mockResolvedValue({ _id: new ObjectId(vendorId), name: "Kumaş", supplierLink: "active" });
+    });
+
+    it("rejects a change to every shared field and the deletion", async () => {
+      for (const change of [{ name: "X" }, { code: null }, { price: 1 }, { currency: "USD" as const }, { description: "x" }, { vendorId: null }]) {
+        await expect(productService.updateProduct(companyId, productId, change)).rejects.toMatchObject({ statusCode: 403, code: "SUPPLIER_MANAGED" });
+      }
+      await expect(productService.deleteProduct(companyId, productId)).rejects.toMatchObject({ statusCode: 403 });
+      expect(mockProductRepo.update).not.toHaveBeenCalled();
+      expect(mockProductRepo.delete).not.toHaveBeenCalled();
+    });
+
+    it("saves the dealer's own fields, also when an old app sends the unchanged shared ones", async () => {
+      await productService.updateProduct(companyId, productId, {
+        name: "Tül", code: "T1", price: 12, currency: "TRY", vendorId, description: null, salePrice: 20, vatRate: 10,
+      });
+      expect((mockProductRepo.update as any).mock.calls[0][1]).toMatchObject({ salePrice: 20, vatRate: 10 });
+    });
+
+    it("unlocks when the connection ended, and for products the dealer added", async () => {
+      (mockVendorRepo.findById as any).mockResolvedValue({ _id: new ObjectId(vendorId), name: "Kumaş", supplierLink: "ended" });
+      await productService.updateProduct(companyId, productId, { price: 5 });
+      (mockVendorRepo.findById as any).mockResolvedValue({ _id: new ObjectId(vendorId), name: "Kumaş", supplierLink: "active" });
+      (mockProductRepo.findById as any).mockResolvedValue({ ...current, sourceProductId: undefined });
+      await productService.updateProduct(companyId, productId, { price: 6 });
+      await productService.deleteProduct(companyId, productId);
+      expect(mockProductRepo.update).toHaveBeenCalledTimes(2);
+    });
+
+    it("marks them locked in lists and never returns the source id", async () => {
+      mockVendorRepo.findSupplierManagedIds = mock(async () => new Set([vendorId]));
+      (mockProductRepo.findAllForList as any).mockResolvedValue([current, { ...current, sourceProductId: undefined }]);
+      (mockPriceRateRepo.findAll as any).mockResolvedValue([]);
+      const [linked, own] = await productService.listAllProductsForCompany(companyId);
+      expect(linked!.locked).toBe(true);
+      expect(linked).not.toHaveProperty("sourceProductId");
+      expect(own).not.toHaveProperty("locked");
     });
   });
 });

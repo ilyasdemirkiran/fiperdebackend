@@ -1,5 +1,6 @@
 import {describe, expect, it} from "bun:test";
-import {isValidCompanyId} from "./database";
+import {ObjectId} from "mongodb";
+import {isValidCompanyId, tenantCopyFilter} from "./database";
 
 describe("isValidCompanyId", () => {
   it.each(["6a76d8d32b19d9a2fcfbad70", "6A76D8D32B19D9A2FCFBAD70"])("accepts %s", (id) => {
@@ -12,4 +13,16 @@ describe("isValidCompanyId", () => {
       expect(isValidCompanyId(id)).toBe(false);
     },
   );
+});
+
+describe("tenantCopyFilter", () => {
+  it("keeps vendors connected to a supplier company, their products, documents and rates out of a new company", () => {
+    const linked = [new ObjectId()];
+    expect(tenantCopyFilter("vendors", linked)).toEqual({_id: {$nin: linked}});
+    for (const name of ["products", "vendor_documents", "vendor_price_rates"]) {
+      expect(tenantCopyFilter(name, linked)).toEqual({vendorId: {$nin: linked}});
+    }
+    expect(tenantCopyFilter("customers", linked)).toEqual({});
+    expect(tenantCopyFilter("vendors", [])).toEqual({});
+  });
 });

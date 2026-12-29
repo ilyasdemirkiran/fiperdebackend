@@ -3,7 +3,7 @@ import { ProductRepository } from "@/repositories/product.repository";
 import { VendorDocumentRepository } from "@/repositories/vendor-document.repository";
 import { VendorPriceRateRepository } from "@/repositories/vendor-price-rate.repository";
 import { ProductCategoryService } from "@/services/product-category.service";
-import type { Vendor } from "@/types/vendor/vendor";
+import { isSupplierManaged, type Vendor } from "@/types/vendor/vendor";
 import type { Product } from "@/types/vendor/product/product";
 import type { VendorDocument, VendorDocumentMetadata } from "@/types/vendor/vendor_document";
 import { ALLOWED_DOCUMENT_MIME_TYPES } from "@/types/vendor/vendor_document";
@@ -14,6 +14,7 @@ import type { UserRole } from "@/types/user/fi_user";
 import { isAdmin } from "@/types/user/fi_user";
 import { Timestamp } from "firebase-admin/firestore";
 import { Binary, ObjectId } from "mongodb";
+import { hasChanges } from "@/services/vendor-sync";
 
 export type BulkProductInput = Pick<Product, "name" | "price" | "currency" | "description"> & {
   /** Boş / null: kodsuz ürün */
@@ -161,9 +162,16 @@ export class VendorService {
       vatRate?: number | null;
     }
   ): Promise<Vendor> {
-    const exists = await this.repository.exists(id, companyId);
-    if (!exists) {
+    const current = await this.repository.findById(id, companyId);
+    if (!current) {
       throw new AppError(404, "Vendor not found", "VENDOR_NOT_FOUND");
+    }
+    if (isSupplierManaged(current)) {
+      // Eski uygulama formun tamamını gönderir: değişmeyen alan sorun değil, yalnızca KDV yazılır
+      if (hasChanges(updates, current)) {
+        throw new AppError(403, "Vendor details are managed by the supplier", "SUPPLIER_MANAGED");
+      }
+      updates = {};
     }
 
     // Formda boşaltılan alan (undefined) kayıttan da silinir.

@@ -3,7 +3,8 @@ import { VendorRepository } from "@/repositories/vendor.repository";
 import { VendorPriceRateRepository } from "@/repositories/vendor-price-rate.repository";
 import { ProductCategoryService } from "@/services/product-category.service";
 import type { Product } from "@/types/vendor/product/product";
-import type { Vendor } from "@/types/vendor/vendor";
+import { hasChanges } from "@/services/vendor-sync";
+import { isSupplierManaged, type Vendor } from "@/types/vendor/vendor";
 import { AppError } from "@/middleware/error-handler";
 import { logger } from "@/utils/logger";
 import { Timestamp } from "firebase-admin/firestore";
@@ -15,15 +16,18 @@ import { ObjectId } from "mongodb";
  */
 export type ProductListItem = Pick<Product, "_id" | "name" | "code" | "price" | "currency" | "salePrice" | "vatRate" | "vendorId" | "description" | "categoryId"> & {
   priceWithRate?: number;
+  /** Ürünü tedarikçi firma güncelliyor: ad, kod, alış fiyatı, para birimi, açıklama ve tedarikçi değiştirilemez */
+  locked?: true;
 };
 
-const toListItem = (row: ProductListRow, rateMap: Map<string, number>): ProductListItem => {
+const toListItem = (row: ProductListRow, rateMap: Map<string, number>, managedVendorIds: Set<string>): ProductListItem => {
   const item: ProductListItem = { _id: row._id, name: row.name, code: row.code, price: row.price, currency: row.currency };
   if (row.salePrice != null) item.salePrice = row.salePrice;
   if (row.vatRate != null) item.vatRate = row.vatRate;
   if (row.vendorId) item.vendorId = row.vendorId;
   if (row.description) item.description = row.description;
   if (row.categoryId) item.categoryId = row.categoryId;
+  if (row.sourceProductId && row.vendorId && managedVendorIds.has(String(row.vendorId))) item.locked = true;
   const rate = row.vendorId ? (rateMap.get(String(row.vendorId)) ?? 0) : 0;
   const priceWithRate = parseFloat((row.price * (1 + rate / 100)).toFixed(2));
   if (priceWithRate !== row.price) item.priceWithRate = priceWithRate;
@@ -76,6 +80,7 @@ export class ProductService {
       return {
         ...p,
         priceWithRate: parseFloat((p.price * (1 + rate / 100)).toFixed(2)),
+        ...(p.sourceProductId && isSupplierManaged(p.vendor) && { locked: true }),
       } as Product;
     });
   }
@@ -104,12 +109,13 @@ export class ProductService {
    * Ürünler ve oranlar paralel tek sorguda; tedarikçi belgeleri okunmaz (silinen tedarikçinin ürünleri de silinir).
    */
   async listAllProductsForCompany(companyId: string): Promise<ProductListItem[]> {
-    const [rows, rates] = await Promise.all([
+    const [rows, rates, managedVendorIds] = await Promise.all([
       this.repository.findAllForList(companyId),
       this.priceRateRepository.findAll(companyId),
+      this.vendorRepository.findSupplierManagedIds(companyId),
     ]);
     const rateMap = new Map(rates.map((r) => [String(r.vendorId), r.rate]));
-    return rows.map((row) => toListItem(row, rateMap));
+    return rows.map((row) => toListItem(row, rateMap, managedVendorIds));
   }
 
   /**
@@ -180,8 +186,18 @@ export class ProductService {
   async listProductsByVendor(companyId: string, vendorId: string): Promise<ProductListItem[]> {
     const rows = await this.repository.findByVendorIdForList(vendorId, companyId);
     if (rows.length === 0) return [];
-    const rateMap = await this.buildRateMap(companyId, [vendorId]);
-    return rows.map((row) => toListItem(row, rateMap));
+    const [rateMap, managedVendorIds] = await Promise.all([
+      this.buildRateMap(companyId, [vendorId]),
+      this.vendorRepository.findSupplierManagedIds(companyId),
+    ]);
+    return rows.map((row) => toListItem(row, rateMap, managedVendorIds));
+  }
+
+  private async assertNotSupplierManaged(companyId: string, product: Product): Promise<void> {
+    if (!product.sourceProductId || !product.vendorId) return;
+    if (isSupplierManaged(await this.vendorRepository.findById(product.vendorId.toString(), companyId))) {
+      throw new AppError(403, "Product is managed by the supplier", "SUPPLIER_MANAGED");
+    }
   }
 
   /**
@@ -204,10 +220,13 @@ export class ProductService {
       vatRate?: number | null;
     }
   ): Promise<Product> {
-    const exists = await this.repository.exists(id, companyId);
-    if (!exists) {
+    const current = await this.repository.findById(id, companyId);
+    if (!current) {
       throw new AppError(404, "Product not found", "PRODUCT_NOT_FOUND");
     }
+    // Eski uygulama formun tamamını gönderir: değişmeyen kilitli alan sorun değil
+    const shared = { ...updates, ...(code !== undefined && { code }), ...(description !== undefined && { description }), ...(vendorId !== undefined && { vendorId }) };
+    if (hasChanges(shared, current)) await this.assertNotSupplierManaged(companyId, current);
 
     let vendorName: string | undefined;
     if (vendorId) {
@@ -242,6 +261,11 @@ export class ProductService {
       unset.push("vendorId", "vendorName");
     }
 
+    // Başka tedarikçiye taşınan ürün artık eski kaynağının kopyası değildir
+    if (vendorId !== undefined && current.sourceProductId && String(vendorId ?? "") !== String(current.vendorId ?? "")) {
+      unset.push("sourceProductId");
+    }
+
     const updated = await this.repository.update(id, updatePayload, companyId, unset);
 
     if (!updated) {
@@ -255,10 +279,11 @@ export class ProductService {
    * Delete product in company database
    */
   async deleteProduct(companyId: string, id: string): Promise<void> {
-    const exists = await this.repository.exists(id, companyId);
-    if (!exists) {
+    const current = await this.repository.findById(id, companyId);
+    if (!current) {
       throw new AppError(404, "Product not found", "PRODUCT_NOT_FOUND");
     }
+    await this.assertNotSupplierManaged(companyId, current);
 
     const deleted = await this.repository.delete(id, companyId);
 

@@ -70,3 +70,15 @@ describe("vendor-sync", () => {
     expect(plan.toDelete).toEqual([copies[1]._id.toString()]);
   });
 });
+
+describe("planProductSync for supplier connections", () => {
+  const master = {_id: new ObjectId(), name: "Tül", code: "T1", price: 12, currency: "TRY"} as any;
+  const own = {_id: new ObjectId(), name: "Tül", code: "T1", price: 7, currency: "TRY", vendorName: "Kumaş"} as any;
+
+  it("leaves the dealer's own product alone unless the vendor is being merged", () => {
+    const plan = planProductSync([master], [own], "Kumaş", {adoptUnlinked: false});
+    expect(plan.toCreate).toEqual([master]);
+    expect(plan.toUpdate).toEqual([]);
+    expect(planProductSync([master], [own], "Kumaş", {adoptUnlinked: true}).toUpdate).toHaveLength(1);
+  });
+});

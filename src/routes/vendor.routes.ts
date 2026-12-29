@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import type { Env } from "@/types/hono";
 import { VendorService } from "@/services/vendor.service";
+import { SupplierService } from "@/services/supplier.service";
 import { successResponse } from "@/utils/response";
 import {authMiddleware, requireCompany} from "@/middleware/auth";
 import { z } from "zod";
@@ -12,6 +13,7 @@ import { createProductSchema } from "@/routes/product.routes";
 export const vendorRoutes = new Hono<Env>();
 
 let service: VendorService | null = null;
+const supplierService = new SupplierService();
 
 function getService(): VendorService {
   if (!service) {
@@ -128,11 +130,18 @@ vendorRoutes.put("/:id", async (c) => {
   return c.json(successResponse(vendor));
 });
 
+// POST /api/vendors/:id/disconnect - Tedarikçi firmayla bağlantıyı bitir (yalnızca yönetici); kayıtlar firmada kalır
+vendorRoutes.post("/:id/disconnect", async (c) => {
+  await supplierService.endByDealer(c.get("user"), c.req.param("id"));
+  return c.json(successResponse({}));
+});
+
 // DELETE /api/vendors/:id - Delete vendor from company database (cascade deletes in company DB)
 vendorRoutes.delete("/:id", async (c) => {
   const user = c.get("user");
   const id = c.req.param("id");
 
+  await supplierService.beforeVendorDelete(user, id);
   await getService().deleteVendor(user.companyId!, id);
 
   return c.json(successResponse({ message: "Vendor deleted successfully" }));

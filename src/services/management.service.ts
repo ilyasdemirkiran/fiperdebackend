@@ -21,6 +21,8 @@ import { logger } from "@/utils/logger";
 import { Timestamp } from "firebase-admin/firestore";
 import { Binary, ObjectId } from "mongodb";
 import { format } from "date-fns";
+import { SupplierService } from "@/services/supplier.service";
+import { SupplierSyncService } from "@/services/supplier-sync.service";
 import { computeQuoteSummary } from "@/services/quote-summary";
 
 export class ManagementService {
@@ -31,6 +33,8 @@ export class ManagementService {
   private documentRepo: VendorDocumentRepository;
   private companyNoteRepo: CompanyNoteRepository;
   private subscriptionRepo: SubscriptionRepository;
+  private supplierService: SupplierService;
+  private supplierSync: SupplierSyncService;
 
   constructor(
     repository?: ManagementRepository,
@@ -39,7 +43,9 @@ export class ManagementService {
     productRepo?: ProductRepository,
     documentRepo?: VendorDocumentRepository,
     companyNoteRepo?: CompanyNoteRepository,
-    subscriptionRepo?: SubscriptionRepository
+    subscriptionRepo?: SubscriptionRepository,
+    supplierService?: SupplierService,
+    supplierSync?: SupplierSyncService
   ) {
     this.repository = repository ?? new ManagementRepository();
     this.companyRepo = companyRepo ?? new CompanyRepository();
@@ -48,6 +54,8 @@ export class ManagementService {
     this.documentRepo = documentRepo ?? new VendorDocumentRepository();
     this.companyNoteRepo = companyNoteRepo ?? new CompanyNoteRepository();
     this.subscriptionRepo = subscriptionRepo ?? new SubscriptionRepository();
+    this.supplierService = supplierService ?? new SupplierService();
+    this.supplierSync = supplierSync ?? new SupplierSyncService();
   }
 
   // =====================
@@ -67,6 +75,11 @@ export class ManagementService {
 
     logger.info("Company demo status updated", { companyId, isDemo });
     return updated;
+  }
+
+  /** Firmayı tedarikçi yapar ya da tedarikçiliği kapatır (bütün bağlantılar biter) */
+  async setCompanySupplierStatus(companyId: string, isSupplier: boolean): Promise<Company> {
+    return await this.supplierService.setSupplier(companyId, isSupplier);
   }
 
   async listCompaniesWithUsers(): Promise<CompanyWithUsers[]> {
@@ -159,6 +172,9 @@ export class ManagementService {
       throw new AppError(404, "Company not found", "COMPANY_NOT_FOUND");
     }
 
+    // Tedarikçi bağlantıları biter: sonraki aktarım silinen veritabanını yeniden oluşturmasın
+    await this.supplierService.handleCompanyDeletion(companyId);
+
     // 1. Drop tenant database (fi_<companyId>)
     const { dropCompanyDatabase } = await import("@/config/database");
     await dropCompanyDatabase(companyId);
@@ -207,13 +223,16 @@ export class ManagementService {
   // Master tedarikçide yapılan her değişiklik (tedarikçi bilgisi, ürünler, belgeler)
   // kopyalandığı firmalara da yansıtılır: bkz. propagateVendor / syncVendorToCompany.
 
-  async listVendors(): Promise<Vendor[]> {
-    const vendors = await this.repository.findAllVendors();
+  async listVendors(): Promise<(Vendor & { ownerCompanyName?: string })[]> {
+    let vendors = await this.repository.findAllVendors();
     if (vendors.some((vendor) => vendor.copiedToCompanyIds === undefined)) {
       await this.linkLegacyCopies(vendors);
-      return await this.repository.findAllVendors();
+      vendors = await this.repository.findAllVendors();
     }
-    return vendors;
+    const ownerIds = vendors.map((vendor) => vendor.ownerCompanyId).filter((id): id is string => !!id);
+    if (ownerIds.length === 0) return vendors;
+    const owners = new Map((await this.companyRepo.findByIds(ownerIds)).map((company) => [company._id.toHexString(), company.name]));
+    return vendors.map((vendor) => (vendor.ownerCompanyId ? { ...vendor, ownerCompanyName: owners.get(vendor.ownerCompanyId) } : vendor));
   }
 
   /** Tüm master ürünler (yönetim paneli tedarikçiler sekmesi, tedarikçiye göre gruplu tablo). */
@@ -234,7 +253,9 @@ export class ManagementService {
       .map((company) => ({ companyId: company._id!.toString(), companyName: company.name }))
       .sort((a, b) => a.companyName.localeCompare(b.companyName, "tr"));
 
-    return { ...vendor, copiedToCompanyIds: companyIds, products, copies };
+    const owner = vendor.ownerCompanyId ? await this.repository.findCompanyById(vendor.ownerCompanyId) : null;
+
+    return { ...vendor, copiedToCompanyIds: companyIds, products, copies, ...(owner && { ownerCompanyName: owner.name }) };
   }
 
   async createVendor(
@@ -280,6 +301,7 @@ export class ManagementService {
 
   /** Master tedarikçiyi siler. Firmalardaki kopyalar kalır (tekliflerde kullanılıyor olabilir). */
   async deleteVendor(vendorId: string): Promise<void> {
+    this.assertNotSupplierOwned(await this.vendorRepo.findById(vendorId));
     const deleted = await this.vendorRepo.delete(vendorId);
     if (!deleted) {
       throw new AppError(404, "Vendor not found", "VENDOR_NOT_FOUND");
@@ -314,6 +336,7 @@ export class ManagementService {
     if (!master) {
       throw new AppError(404, "Global vendor not found", "VENDOR_NOT_FOUND");
     }
+    this.assertNotSupplierOwned(master);
 
     const result = await this.syncVendorToCompany(master, targetCompanyId, { createIfMissing: true });
     return result!;
@@ -327,6 +350,11 @@ export class ManagementService {
   async propagateVendor(vendorId: string): Promise<VendorSyncResult[]> {
     const master = await this.vendorRepo.findById(vendorId);
     if (!master) return [];
+    // Tedarikçi firmanın kataloğu perdecilere fiyat farkıyla, bağlantılar üzerinden gider
+    if (master.ownerCompanyId) {
+      await this.supplierSync.requestVendorSync(vendorId);
+      return [];
+    }
 
     const companyIds = await this.getCopiedCompanyIds(master);
     const results: VendorSyncResult[] = [];
@@ -348,6 +376,13 @@ export class ManagementService {
     }
 
     return results;
+  }
+
+  /** Kataloğu tedarikçi firma yönetir: panelden kopyalanmaz, silinmez, belge eklenmez */
+  private assertNotSupplierOwned(vendor: Vendor | null): void {
+    if (vendor?.ownerCompanyId) {
+      throw new AppError(409, "This catalog belongs to a supplier company", "SUPPLIER_OWNED_VENDOR");
+    }
   }
 
   private async findMasterVendor(vendorId: string): Promise<Vendor> {
@@ -564,7 +599,9 @@ export class ManagementService {
     uploader: { id: string; name: string },
     file: { filename: string; mimeType: string; data: Buffer; title?: string; description?: string }
   ): Promise<VendorDocumentMetadata> {
-    await this.getCopiedCompanyIds(await this.findMasterVendor(vendorId));
+    const vendor = await this.findMasterVendor(vendorId);
+    this.assertNotSupplierOwned(vendor);
+    await this.getCopiedCompanyIds(vendor);
 
     if (!ALLOWED_DOCUMENT_MIME_TYPES.includes(file.mimeType as any)) {
       throw new AppError(400, "Invalid file type. Only PDF and Excel files are allowed.", "INVALID_FILE_TYPE");
@@ -739,11 +776,12 @@ export class ManagementService {
       throw new AppError(404, "Company not found", "COMPANY_NOT_FOUND");
     }
 
-    const [users, subscription, companyNotes, dailyActivity] = await Promise.all([
+    const [users, subscription, companyNotes, dailyActivity, activeDealerCount] = await Promise.all([
       this.repository.findUsersByIds(company.userIds),
       this.subscriptionRepo.findByCompanyId(companyId),
       this.companyNoteRepo.findByCompanyId(companyId),
       this.repository.findDailyActivity(companyId, targetDate),
+      company.isSupplier ? this.supplierService.countActiveDealers(companyId) : undefined,
     ]);
 
     return {
@@ -751,6 +789,7 @@ export class ManagementService {
       users,
       subscription,
       companyNotes,
+      activeDealerCount,
       dailyActivity: {
         ...dailyActivity,
         // Teklif toplamları teklif ekranlarıyla aynı kuralla (computeQuoteSummary) döner

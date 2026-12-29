@@ -114,6 +114,19 @@ export class VendorRepository {
     return await this.getCollection(companyId).findOne({ sourceVendorId });
   }
 
+  /** Bilgilerini tedarikçi firmanın güncellediği kopyaların kimlikleri */
+  async findSupplierManagedIds(companyId: string): Promise<Set<string>> {
+    const docs = await this.getCollection(companyId)
+      .find({ supplierLink: { $in: ["active", "own"] } }, { projection: { _id: 1 } })
+      .toArray();
+    return new Set(docs.map((doc) => String(doc._id)));
+  }
+
+  /** Tedarikçi firmanın kataloğu (master) */
+  async findByOwnerCompanyId(ownerCompanyId: string): Promise<Vendor | null> {
+    return await this.getCollection().findOne({ ownerCompanyId });
+  }
+
   /** Master tedarikçinin kopyalandığı firmalar listesine ekler / çıkarır. */
   async addCopiedCompany(id: string, companyId: string): Promise<void> {
     await this.getCollection().updateOne(

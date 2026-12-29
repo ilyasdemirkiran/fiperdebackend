@@ -21,6 +21,9 @@ import { logger, runWithContext } from "@/utils/logger";
 import { successResponse } from "@/utils/response";
 import { authRoutes } from "@/routes/auth.routes";
 import { companyRoutes } from "@/routes/company.routes";
+import { supplierInviteRoutes, supplierRoutes } from "@/routes/supplier.routes";
+import { SupplierLinkRepository } from "@/repositories/supplier-link.repository";
+import { SupplierSyncService } from "@/services/supplier-sync.service";
 import { vendorPriceRateRoutes } from "@/routes/vendor-price-rate.routes";
 import { publicRoutes } from "@/routes/public.routes";
 import { quoteRoutes } from "@/routes/quote.routes";
@@ -119,6 +122,9 @@ app.route("/api/products", productRoutes);
 app.route("/api/product-categories", productCategoryRoutes);
 app.route("/api/vendor-price-rates", vendorPriceRateRoutes);
 
+app.route("/api/supplier", supplierRoutes);
+app.route("/api/supplier-invites", supplierInviteRoutes);
+
 app.route("/api/quotes", quoteRoutes);
 
 // In order to get token you need to be logged in
@@ -142,6 +148,8 @@ async function initialize() {
     // Connect to MongoDB
     await connectDatabase();
     await new UserRepository().ensureIndexes();
+    await new SupplierLinkRepository().ensureIndexes();
+    await new SupplierSyncService().resumePending();
     currencyService.warmUp();
 
     logger.info(`✅ Server ready on port ${env.PORT}`);

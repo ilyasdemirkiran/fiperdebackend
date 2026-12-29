@@ -1,4 +1,4 @@
-import { Db, GridFSBucket, MongoClient } from "mongodb";
+import { Db, GridFSBucket, MongoClient, type ObjectId } from "mongodb";
 import { getMongoUri } from "./env";
 import { AppError } from "@/middleware/error-handler";
 
@@ -90,6 +90,20 @@ export async function waitForPendingIndexCreations(): Promise<void> {
  */
 export const TENANT_COPY_SKIP = new Set(["page_visits", "api_request_logs"]);
 
+/** Tedarikçi firmaya bağlı kayıtlar yeni firmaya geçmez: demo firma üzerinden başka tedarikçi ve fiyatı sızardı */
+async function supplierLinkedVendorIds(db: Db): Promise<ObjectId[]> {
+  const vendors = await db.collection("vendors").find({ supplierLink: { $exists: true } }, { projection: { _id: 1 } }).toArray();
+  return vendors.map((vendor) => vendor._id);
+}
+
+/** Tedarikçiye bağlı koleksiyonlarda bağlı tedarikçileri dışarıda bırakan süzgeç */
+export function tenantCopyFilter(collName: string, linkedVendorIds: ObjectId[]): Record<string, unknown> {
+  if (linkedVendorIds.length === 0) return {};
+  if (collName === "vendors") return { _id: { $nin: linkedVendorIds } };
+  if (["products", "vendor_documents", "vendor_price_rates"].includes(collName)) return { vendorId: { $nin: linkedVendorIds } };
+  return {};
+}
+
 /**
  * Copy all collections and documents from source company DB (e.g. Demo company) to target company DB
  */
@@ -100,6 +114,8 @@ export async function copyTenantDatabase(sourceCompanyId: string, targetCompanyI
 
   const sourceDb = getDatabaseForCompany(sourceCompanyId);
   const targetDb = getDatabaseForCompany(targetCompanyId);
+
+  const linkedVendorIds = await supplierLinkedVendorIds(sourceDb);
 
   // List all collections in source DB
   const collections = await sourceDb.listCollections().toArray();
@@ -115,7 +131,7 @@ export async function copyTenantDatabase(sourceCompanyId: string, targetCompanyI
     const sourceCollection = sourceDb.collection(collName);
     const targetCollection = targetDb.collection(collName);
 
-    const docs = await sourceCollection.find({}).toArray();
+    const docs = await sourceCollection.find(tenantCopyFilter(collName, linkedVendorIds)).toArray();
     if (docs.length > 0) {
       await targetCollection.insertMany(docs as any);
     }

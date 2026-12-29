@@ -25,6 +25,13 @@ export const vendorBaseSchema = z.object({
   sourceVendorId: z.string().optional(),
   /** Master tedarikçide: kopyalandığı firmalar. Tanımsızsa eski kopyalar henüz adla eşleştirilmemiştir. */
   copiedToCompanyIds: z.array(z.string()).optional(),
+  /** Master tedarikçide: kataloğu yöneten tedarikçi firma. Yoksa yönetim paneli yönetir. Firmalara `supplier_links` ile gider. */
+  ownerCompanyId: z.string().optional(),
+  /**
+   * Firma kopyasında, tedarikçi firmanın kataloğundan geliyorsa: active → fiyatları tedarikçi günceller, alanlar kilitli;
+   * own → tedarikçinin kendi firmasındaki kopya (kilitli); ended → bağlantı bitti, kayıt firmanındır.
+   */
+  supplierLink: z.enum(["active", "own", "ended"]).optional(),
 });
 
 // Full schema with refinements
@@ -39,6 +46,10 @@ export const vendorSchema = vendorBaseSchema.superRefine((data, ctx) => {
 });
 
 export type Vendor = z.infer<typeof vendorSchema>;
+
+/** Bilgilerini ve fiyatlarını tedarikçi firmanın güncellediği kopya: firma ortak alanları değiştiremez */
+export const isSupplierManaged = (vendor: Pick<Vendor, "supplierLink"> | null | undefined): boolean =>
+  vendor?.supplierLink === "active" || vendor?.supplierLink === "own";
 
 const emptyToUndefined = (val: string | undefined) => (val && val.trim() !== "" ? val : undefined);
 

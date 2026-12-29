@@ -7,12 +7,12 @@ import { getCompanyProductsCollection, getProductsCollection } from "@/repositor
 
 /**
  * Liste uçlarının (ürünler sayfası, tedarikçi detayı, teklife ürün ekleme) okuduğu alanlar.
- * createdAt/updatedAt, sourceProductId ve vendorName (tedarikçi listesinden gelir) okunmaz: binlerce üründe
- * yanıtın ~%40'ı bunlardı.
+ * createdAt/updatedAt ve vendorName (tedarikçi listesinden gelir) okunmaz: binlerce üründe yanıtın ~%40'ı bunlardı.
+ * sourceProductId yanıta yazılmaz, yalnızca `locked` hesabı için okunur.
  */
-const LIST_PROJECTION = { name: 1, code: 1, price: 1, currency: 1, salePrice: 1, vatRate: 1, vendorId: 1, description: 1, categoryId: 1 } as const;
+const LIST_PROJECTION = { name: 1, code: 1, price: 1, currency: 1, salePrice: 1, vatRate: 1, vendorId: 1, description: 1, categoryId: 1, sourceProductId: 1 } as const;
 
-export type ProductListRow = Pick<Product, "_id" | "name" | "code" | "price" | "currency" | "salePrice" | "vatRate" | "vendorId" | "categoryId"> & {
+export type ProductListRow = Pick<Product, "_id" | "name" | "code" | "price" | "currency" | "salePrice" | "vatRate" | "vendorId" | "categoryId" | "sourceProductId"> & {
   /** Eski kayıtlarda null olabilir */
   description?: string | null;
 };
@@ -281,6 +281,11 @@ export class ProductRepository {
       })
     );
     return result.modifiedCount;
+  }
+
+  /** Ürünlerin master bağını siler: başka kaynağa bağlanacak tedarikçinin ürünleri firmanın kendi ürünü sayılır */
+  async clearSource(vendorId: string, companyId: string): Promise<void> {
+    await this.getCollection(companyId).updateMany({ vendorId: new ObjectId(vendorId) }, { $unset: { sourceProductId: "" } });
   }
 
   async delete(id: string, companyId?: string): Promise<boolean> {

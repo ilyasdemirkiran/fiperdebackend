@@ -171,7 +171,7 @@ describe("VendorService Unit Tests", () => {
 
   describe("updateVendor", () => {
     it("sets filled fields and unsets the ones emptied in the form", async () => {
-      (mockVendorRepo.exists as any).mockResolvedValue(true);
+      (mockVendorRepo.findById as any).mockResolvedValue({ name: "Eski" });
       (mockVendorRepo.setFields as any).mockResolvedValue({ _id: vendorId, name: "Somfy Motor" });
 
       await vendorService.updateVendor(companyId, vendorId, {
@@ -190,7 +190,7 @@ describe("VendorService Unit Tests", () => {
     });
 
     it("sets or clears the VAT, and keeps it when an older app does not send it", async () => {
-      (mockVendorRepo.exists as any).mockResolvedValue(true);
+      (mockVendorRepo.findById as any).mockResolvedValue({ name: "Eski" });
       (mockVendorRepo.setFields as any).mockResolvedValue({ _id: vendorId, name: "Somfy" });
 
       await vendorService.updateVendor(companyId, vendorId, { name: "Somfy", vatRate: 0 });
@@ -204,8 +204,20 @@ describe("VendorService Unit Tests", () => {
     });
 
     it("throws AppError(404) if the vendor does not exist", async () => {
-      (mockVendorRepo.exists as any).mockResolvedValue(false);
+      (mockVendorRepo.findById as any).mockResolvedValue(null);
       expect(vendorService.updateVendor(companyId, vendorId, { name: "X" })).rejects.toThrow(AppError);
+    });
+
+    it("changes only the VAT of a vendor managed by a supplier company", async () => {
+      (mockVendorRepo.findById as any).mockResolvedValue({ name: "Kumaş", phone: "+905321234567", supplierLink: "active" });
+      (mockVendorRepo.setFields as any).mockResolvedValue({ name: "Kumaş" });
+
+      await expect(vendorService.updateVendor(companyId, "v1", { name: "Başka" })).rejects.toMatchObject({ statusCode: 403, code: "SUPPLIER_MANAGED" });
+      await expect(vendorService.updateVendor(companyId, "v1", { phone: undefined })).rejects.toMatchObject({ statusCode: 403 });
+      expect(mockVendorRepo.setFields).not.toHaveBeenCalled();
+
+      await vendorService.updateVendor(companyId, "v1", { name: "Kumaş", phone: "+905321234567", city: undefined, vatRate: 20 });
+      expect(mockVendorRepo.setFields).toHaveBeenCalledWith("v1", { vatRate: 20 }, [], companyId);
     });
   });
 

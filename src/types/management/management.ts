@@ -45,6 +45,8 @@ export interface CompanyDailyActivity {
 export type CompanyDetail = CompanyWithUsers & {
   companyNotes: CompanyNoteDb[];
   dailyActivity: CompanyDailyActivity;
+  /** Tedarikçi firmanın bağlı perdeci sayısı; tedarikçi değilse yok */
+  activeDealerCount?: number;
 };
 
 // Vendor with populated products
@@ -57,6 +59,8 @@ export interface VendorCopy {
 export type VendorWithProducts = Vendor & {
   products: Product[];
   copies: VendorCopy[];
+  /** Kataloğu yöneten tedarikçi firmanın adı */
+  ownerCompanyName?: string;
 };
 
 /** Master → firma kopyası senkronunun sonucu. */

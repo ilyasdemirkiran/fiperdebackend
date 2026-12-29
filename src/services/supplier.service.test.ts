@@ -1,0 +1,439 @@
+import {beforeEach, describe, expect, it, spyOn} from "bun:test";
+import {Timestamp} from "firebase-admin/firestore";
+import {ObjectId} from "mongodb";
+import {dealerKey, phoneKey, type StoredSupplierLink} from "@/repositories/supplier-link.repository";
+import {SupplierService} from "@/services/supplier.service";
+import {freeVendorName, SupplierSyncService} from "@/services/supplier-sync.service";
+import type {PriceRule} from "@/types/supplier/supplier_link";
+import {logger} from "@/utils/logger";
+
+/** Tekil anahtarları ve koşullu durum değişimini Mongo gibi uygulayan bellek içi depo */
+class MemoryLinks {
+  rows: StoredSupplierLink[] = [];
+  private assertUnique(row: StoredSupplierLink) {
+    for (const key of ["openPhoneKey", "openDealerKey"] as const) {
+      if (row[key] && this.rows.some((other) => other !== row && !other._id.equals(row._id) && other[key] === row[key])) throw {code: 11000};
+    }
+  }
+  async create(link: any) {
+    const row = {...link, _id: new ObjectId()};
+    this.assertUnique(row);
+    this.rows.push(row);
+    return {...row};
+  }
+  private find(id: ObjectId | string) {
+    return this.rows.find((row) => row._id.equals(id as any));
+  }
+  async findById(id: string) {
+    const row = this.find(id);
+    return row ? {...row} : null;
+  }
+  async findByVendorId(vendorId: string, statuses: string[]) {
+    return this.rows.filter((r) => r.vendorId === vendorId && statuses.includes(r.status));
+  }
+  async findPendingByPhones(phones: string[]) {
+    return this.rows.filter((r) => phones.includes(r.invitedPhone) && r.status === "pending" && !r.dealerRejectedAt);
+  }
+  async findByDealer(companyId: string, statuses: string[]) {
+    return this.rows.filter((r) => r.dealerCompanyId === companyId && statuses.includes(r.status));
+  }
+  async changeStatus(id: ObjectId, from: string, to: any, set: any = {}, unset: string[] = []) {
+    const row = this.find(id)!;
+    if (row.status !== from) return false;
+    this.assertUnique({...row, ...set});
+    Object.assign(row, set, {status: to});
+    const closed = ["pending", "awaiting_approval", "active"].includes(to) ? [] : ["openPhoneKey", "openDealerKey"];
+    for (const field of [...unset, ...closed]) delete (row as any)[field];
+    return true;
+  }
+  async markRejectedByDealer(id: ObjectId) {
+    const row = this.find(id)!;
+    if (row.status !== "pending" || row.dealerRejectedAt) return false;
+    row.dealerRejectedAt = Timestamp.now();
+    return true;
+  }
+  async setRule(id: ObjectId, rule: PriceRule) {
+    this.find(id)!.rule = rule;
+    return true;
+  }
+  async requestSync(filter: any) {
+    const rows = this.rows.filter((r) => r.status === "active" && (filter._id ? r._id.equals(filter._id) : r.vendorId === filter.vendorId));
+    for (const row of rows) Object.assign(row, {syncRev: (row.syncRev ?? 0) + 1, syncStatus: "pending"});
+    return rows;
+  }
+  async finishSync(id: ObjectId, syncRev: number, syncStatus: any) {
+    const row = this.find(id)!;
+    if (row.syncRev !== syncRev) return false;
+    row.syncStatus = syncStatus;
+    if (syncStatus === "ok") delete row.merge;
+    return true;
+  }
+}
+
+/** `companyId` başına ayrı koleksiyon; companyId yoksa master */
+class MemoryTenants<T extends {_id?: ObjectId}> {
+  data = new Map<string, T[]>();
+  in(companyId = "master") {
+    if (!this.data.has(companyId)) this.data.set(companyId, []);
+    return this.data.get(companyId)!;
+  }
+  patch(id: string, set: any, unset: string[] = [], companyId?: string) {
+    const row = this.in(companyId).find((r) => String(r._id) === id) as any;
+    if (!row) return null;
+    Object.assign(row, set);
+    for (const field of unset) delete row[field];
+    return {...row};
+  }
+}
+
+const supplierId = new ObjectId().toHexString();
+const dealerA = new ObjectId().toHexString();
+const dealerB = new ObjectId().toHexString();
+const user = (id: string, companyId: string | undefined, phoneNumber: string, role = "admin") => ({_id: id, companyId, phoneNumber, role}) as any;
+const seller = user("s", supplierId, "+905320000001");
+const adminA = user("a", dealerA, "+905320000002");
+const workerA = user("aw", dealerA, "+905320000003", "user");
+const adminB = user("b", dealerB, "+905320000004");
+const homeless = user("h", undefined, "+905320000005", "user");
+
+describe("SupplierService", () => {
+  let links: MemoryLinks;
+  let vendors: MemoryTenants<any>;
+  let products: MemoryTenants<any>;
+  let companies: Map<string, any>;
+  let bumps: string[];
+  let failingCompany: string | null;
+  let service: SupplierService;
+
+  beforeEach(async () => {
+    for (const level of ["info", "warn", "error"] as const) spyOn(logger, level).mockImplementation(() => {});
+    links = new MemoryLinks();
+    vendors = new MemoryTenants();
+    products = new MemoryTenants();
+    bumps = [];
+    failingCompany = null;
+    companies = new Map([
+      [supplierId, {_id: new ObjectId(supplierId), name: "Örnek Kumaş"}],
+      [dealerA, {_id: new ObjectId(dealerA), name: "Ay Perde"}],
+      [dealerB, {_id: new ObjectId(dealerB), name: "Gün Perde"}],
+    ]);
+    const users = [seller, adminA, workerA, adminB, homeless];
+
+    const vendorRepo = {
+      create: async (v: any, companyId?: string) => {
+        const row = {...v, _id: new ObjectId()};
+        vendors.in(companyId).push(row);
+        return {...row};
+      },
+      findById: async (id: string, companyId?: string) => vendors.in(companyId).find((v) => String(v._id) === id) ?? null,
+      findByIds: async (ids: string[]) => vendors.in().filter((v) => ids.includes(String(v._id))),
+      findAll: async (companyId?: string) => [...vendors.in(companyId)],
+      findByOwnerCompanyId: async (id: string) => vendors.in().find((v) => v.ownerCompanyId === id) ?? null,
+      findBySourceVendorId: async (id: string, companyId: string) => vendors.in(companyId).find((v) => v.sourceVendorId === id) ?? null,
+      setFields: async (id: string, set: any, unset: string[], companyId?: string) => vendors.patch(id, set, unset, companyId),
+    };
+    const byVendor = (vendorId: string, companyId?: string) => products.in(companyId).filter((p) => String(p.vendorId) === vendorId);
+    const productRepo = {
+      findById: async (id: string) => products.in().find((p) => String(p._id) === id) ?? null,
+      findByVendorId: async (id: string, companyId?: string) => byVendor(id, companyId).map((p) => ({...p})),
+      bulkCreate: async (rows: any[], vendorId: string, companyId?: string) => {
+        if (companyId && companyId === failingCompany) throw new Error("tenant down");
+        const created = rows.map((row) => ({...row, vendorId: new ObjectId(vendorId), _id: new ObjectId()}));
+        products.in(companyId).push(...created);
+        return created;
+      },
+      bulkSetFields: async (updates: any[], companyId?: string) => updates.forEach((u) => products.patch(u.productId, u.set, u.unset, companyId)),
+      bulkDelete: async (ids: string[], _v: string, companyId?: string) =>
+        products.data.set(companyId!, products.in(companyId).filter((p) => !ids.includes(String(p._id)))),
+      update: async (id: string, set: any, companyId?: string, unset: string[] = []) => products.patch(id, set, unset, companyId),
+      delete: async (id: string) => products.data.set("master", products.in().filter((p) => String(p._id) !== id)),
+      clearSource: async (vendorId: string, companyId: string) => byVendor(vendorId, companyId).forEach((p) => delete p.sourceProductId),
+    };
+    const companyRepo = {
+      findById: async (id: string) => companies.get(id) ?? null,
+      findByIds: async (ids: string[]) => ids.flatMap((id) => companies.get(id) ?? []),
+      update: async (id: string, set: any) => Object.assign(companies.get(id), set),
+      bumpCatalogVersion: async (id: string) => void bumps.push(id),
+    };
+    const userRepo = {
+      findByPhoneNumber: async (phone: string) => users.find((u) => u.phoneNumber === phone) ?? null,
+      findByCompanyId: async (id: string) => users.filter((u) => u.companyId === id),
+    };
+    const sync = new SupplierSyncService(links as any, vendorRepo as any, productRepo as any, companyRepo as any, [1, 1]);
+    service = new SupplierService(links as any, vendorRepo as any, productRepo as any, companyRepo as any, userRepo as any, {} as any, sync);
+    await service.setSupplier(supplierId, true);
+  });
+
+  const settled = async () => {
+    for (let i = 0; i < 200; i++) {
+      if (!links.rows.some((r) => r.status === "active" && r.syncStatus === "pending")) return;
+      await new Promise((resolve) => setTimeout(resolve, 1));
+    }
+    throw new Error("sync did not settle");
+  };
+  const catalog = () => service.requireCatalog(seller);
+  const none: PriceRule = {type: "none"};
+  const plusTwo: PriceRule = {type: "amount", direction: "increase", amounts: {TRY: 2}};
+  const addTul = async (price = 10) => service.addProducts(await catalog(), [{name: "Tül", code: "T1", price, currency: "TRY"}]);
+  const invite = async (phone: string, rule: PriceRule = none) => service.inviteDealer(await catalog(), {phone, label: "Perdeci", rule});
+  const connect = async (admin: any, rule: PriceRule = none, sameName?: "merge" | "separate") => {
+    const {_id} = await invite(admin.phoneNumber, rule);
+    await service.acceptInvite(admin, _id, sameName);
+    await service.approveDealer(await catalog(), _id);
+    await settled();
+    return _id;
+  };
+  const pricesIn = (companyId: string) => products.in(companyId).map((p) => p.price);
+
+  it("opens the catalog once, with a list price copy in the supplier's own company", async () => {
+    await addTul();
+    await settled();
+    expect(pricesIn(supplierId)).toEqual([10]);
+    expect(vendors.in(supplierId)[0].supplierLink).toBe("own");
+    await service.setSupplier(supplierId, true);
+    expect(vendors.in()).toHaveLength(1);
+    expect(links.rows).toHaveLength(1);
+    expect(await service.listDealers(await catalog())).toEqual([]);
+  });
+
+  it("lets only admins of supplier companies in", async () => {
+    await expect(service.requireCatalog(adminA)).rejects.toMatchObject({statusCode: 403});
+    await expect(service.requireCatalog({...seller, role: "user"})).rejects.toMatchObject({statusCode: 403});
+  });
+
+  it("sends each dealer its own price and nothing before the approval", async () => {
+    await addTul();
+    const {_id} = await invite(adminA.phoneNumber, plusTwo);
+    await service.acceptInvite(adminA, _id);
+    expect(vendors.in(dealerA)).toEqual([]);
+    await service.approveDealer(await catalog(), _id);
+    await connect(adminB, {type: "percent", direction: "increase", value: 15});
+    expect(pricesIn(dealerA)).toEqual([12]);
+    expect(pricesIn(dealerB)).toEqual([11.5]);
+    // Liste fiyatı ve fark perdecinin veritabanında yok
+    const stored = JSON.stringify([vendors.in(dealerA), products.in(dealerA)]);
+    expect(stored).not.toMatch(/rule|amounts|"price":10\b|ownerCompanyId|copiedToCompanyIds/);
+  });
+
+  it("recalculates on a list price or rule change, keeping the dealer's own fields", async () => {
+    await addTul();
+    const linkId = await connect(adminA, plusTwo);
+    Object.assign(products.in(dealerA)[0], {salePrice: 30, vatRate: 20, categoryId: "tul"});
+    const [product] = (await service.getCatalog(await catalog())).products;
+    await service.updateProduct(await catalog(), product!._id, {name: "Tül", code: "T1", price: 20, currency: "TRY"});
+    await settled();
+    expect(products.in(dealerA)[0]).toMatchObject({price: 22, salePrice: 30, vatRate: 20, categoryId: "tul"});
+    await service.updateRule(await catalog(), linkId, {type: "percent", direction: "discount", value: 10});
+    await settled();
+    expect(pricesIn(dealerA)).toEqual([18]);
+    await service.deleteProduct(await catalog(), product!._id);
+    await settled();
+    expect(pricesIn(dealerA)).toEqual([]);
+  });
+
+  it("rejects prices and rules that reach zero, naming the dealers or the products", async () => {
+    await addTul();
+    await expect(invite(adminA.phoneNumber, {type: "amount", direction: "discount", amounts: {TRY: 10}})).rejects.toMatchObject({
+      code: "RULE_PRICE_TOO_LOW",
+      details: {products: ["Tül"]},
+    });
+    await invite(adminA.phoneNumber, {type: "amount", direction: "discount", amounts: {TRY: 5}});
+    await expect(addTul(5)).rejects.toMatchObject({code: "PRICE_TOO_LOW_FOR_DEALERS", details: {dealers: ["Perdeci"]}});
+  });
+
+  it("answers the same for registered and unregistered numbers, and hides the dealer's rejection", async () => {
+    const registered = await invite(adminA.phoneNumber);
+    const unknown = await invite("0532 000 00 99");
+    expect(Object.keys(registered)).toEqual(Object.keys(unknown));
+    expect({...registered, _id: "", phone: ""}).toEqual({...unknown, _id: "", phone: ""});
+    await service.rejectInvite(adminA, registered._id);
+    expect(await service.listInvites(adminA)).toEqual([]);
+    const row = (await service.listDealers(await catalog())).find((r) => r._id === registered._id)!;
+    expect(row).toEqual(registered);
+    await expect(service.acceptInvite(adminA, registered._id)).rejects.toMatchObject({code: "INVITE_NOT_PENDING"});
+  });
+
+  it("refuses a second open invite and the supplier's own team, allows inviting again after it closed", async () => {
+    const {_id} = await invite(adminA.phoneNumber);
+    await expect(invite("0532 000 00 02")).rejects.toMatchObject({code: "ALREADY_INVITED"});
+    await expect(invite(seller.phoneNumber)).rejects.toMatchObject({code: "OWN_COMPANY"});
+    await service.cancelInvite(await catalog(), _id);
+    await expect(service.acceptInvite(adminA, _id)).rejects.toMatchObject({code: "INVITE_NOT_PENDING"});
+    await invite(adminA.phoneNumber);
+  });
+
+  it("shows a worker's invite to the admin; only the admin can accept", async () => {
+    const {_id} = await invite(workerA.phoneNumber);
+    expect(await service.listInvites(workerA)).toHaveLength(1);
+    expect(await service.listInvites(adminA)).toHaveLength(1);
+    expect(await service.listInvites(adminB)).toEqual([]);
+    await expect(service.acceptInvite(workerA, _id)).rejects.toMatchObject({statusCode: 403, code: "ADMIN_ONLY"});
+    await expect(service.acceptInvite(adminB, _id)).rejects.toMatchObject({statusCode: 403, code: "INVITE_NOT_FOR_YOU"});
+    await service.acceptInvite(adminA, _id);
+  });
+
+  it("needs a company, and never connects the demo company", async () => {
+    const own = await invite(homeless.phoneNumber);
+    await expect(service.acceptInvite(homeless, own._id)).rejects.toMatchObject({code: "COMPANY_REQUIRED"});
+    companies.get(dealerA).isDemo = true;
+    const {_id} = await invite(adminA.phoneNumber);
+    await expect(service.acceptInvite(adminA, _id)).rejects.toMatchObject({code: "DEMO_COMPANY"});
+  });
+
+  it("connects a dealer once although two of its numbers were invited", async () => {
+    const first = await invite(adminA.phoneNumber);
+    const second = await invite(workerA.phoneNumber);
+    expect(await service.listInvites(adminA)).toHaveLength(1);
+    await service.acceptInvite(adminA, first._id);
+    expect(await service.listInvites(adminA)).toMatchObject([{status: "awaiting_approval"}]);
+    await expect(service.acceptInvite(adminA, second._id)).rejects.toMatchObject({code: "ALREADY_CONNECTED"});
+  });
+
+  it("withdraws an acceptance and rejects a request", async () => {
+    const {_id} = await invite(adminA.phoneNumber);
+    await service.acceptInvite(adminA, _id);
+    expect(await service.listDealers(await catalog())).toMatchObject([{status: "awaiting_approval", companyName: "Ay Perde"}]);
+    await service.withdrawAcceptance(adminA, _id);
+    expect((await service.listDealers(await catalog()))[0]).not.toHaveProperty("companyName");
+    await service.acceptInvite(adminA, _id);
+    await service.rejectDealer(await catalog(), _id);
+    expect(await service.listDealers(await catalog())).toEqual([]);
+    expect(await service.listInvites(adminA)).toEqual([]);
+  });
+
+  describe("same-named vendor in the dealer", () => {
+    let existingId: ObjectId;
+    beforeEach(async () => {
+      await addTul();
+      existingId = new ObjectId();
+      vendors.in(dealerA).push({_id: existingId, name: "ÖRNEK KUMAŞ", sourceVendorId: "panel-copy"});
+      const base = {vendorId: existingId, currency: "TRY", vendorName: "ÖRNEK KUMAŞ"};
+      products.in(dealerA).push(
+        {...base, _id: new ObjectId(), name: "tül", code: "t1", price: 5, salePrice: 9, sourceProductId: "panel-1"},
+        {...base, _id: new ObjectId(), name: "Eski", price: 6, sourceProductId: "panel-2"}
+      );
+    });
+
+    it("requires a choice", async () => {
+      const {_id} = await invite(adminA.phoneNumber);
+      expect((await service.listInvites(adminA))[0]!.hasSameNameVendor).toBe(true);
+      await expect(service.acceptInvite(adminA, _id)).rejects.toMatchObject({statusCode: 409, code: "SAME_NAME_VENDOR"});
+    });
+
+    it("merges: links the matching product, keeps the rest", async () => {
+      await connect(adminA, plusTwo, "merge");
+      expect(vendors.in(dealerA)).toHaveLength(1);
+      expect(products.in(dealerA)).toHaveLength(2);
+      expect(products.in(dealerA)[0]).toMatchObject({name: "Tül", price: 12, salePrice: 9});
+      expect(products.in(dealerA)[1]).toMatchObject({name: "Eski", price: 6});
+      expect(products.in(dealerA)[1]).not.toHaveProperty("sourceProductId");
+    });
+
+    it("keeps separate: the old record does not change", async () => {
+      const before = JSON.stringify([vendors.in(dealerA)[0], products.in(dealerA).slice(0, 2)]);
+      await connect(adminA, none, "separate");
+      expect(JSON.stringify([vendors.in(dealerA)[0], products.in(dealerA).slice(0, 2)])).toBe(before);
+      expect(vendors.in(dealerA)[1].name).toBe("Örnek Kumaş (bağlı)");
+    });
+  });
+
+  it("does not take over a product the dealer added later", async () => {
+    await addTul();
+    await connect(adminA);
+    const copy = vendors.in(dealerA)[0];
+    products.in(dealerA).push({_id: new ObjectId(), vendorId: copy._id, name: "Stor", code: "S1", price: 3, currency: "TRY"});
+    await service.addProducts(await catalog(), [{name: "Stor", code: "S1", price: 50, currency: "TRY"}]);
+    await settled();
+    expect(pricesIn(dealerA).sort((a, b) => a - b)).toEqual([3, 10, 50]);
+  });
+
+  it("ends from either side: prices stay, later changes do not arrive, reconnecting reuses the record", async () => {
+    await addTul();
+    await connect(adminA, plusTwo);
+    const copyId = String(vendors.in(dealerA)[0]._id);
+    await expect(service.endByDealer(workerA, copyId)).rejects.toMatchObject({statusCode: 403});
+    await service.endByDealer(adminA, copyId);
+    await service.addProducts(await catalog(), [{name: "Stor", price: 50, currency: "TRY"}]);
+    await settled();
+    expect(vendors.in(dealerA)[0].supplierLink).toBe("ended");
+    expect(pricesIn(dealerA)).toEqual([12]);
+    expect(await service.listDealers(await catalog())).toMatchObject([{status: "ended"}]);
+
+    const linkId = await connect(adminA);
+    expect(vendors.in(dealerA)).toHaveLength(1);
+    expect(pricesIn(dealerA)).toEqual([10, 50]);
+    expect(await service.listDealers(await catalog())).toMatchObject([{_id: linkId, status: "active"}]);
+    await service.endBySupplier(await catalog(), linkId);
+    expect(vendors.in(dealerA)[0].supplierLink).toBe("ended");
+  });
+
+  it("updates the other dealers when one fails, retries it and reports the failure", async () => {
+    const linkA = await connect(adminA);
+    await connect(adminB);
+    failingCompany = dealerA;
+    await addTul();
+    await settled();
+    expect(pricesIn(dealerB)).toEqual([10]);
+    const failed = async () => (await service.listDealers(await catalog())).find((r) => r._id === linkA)!.syncFailed;
+    expect(await failed()).toBe(true);
+    failingCompany = null;
+    await service.retrySync(await catalog(), linkA);
+    await settled();
+    expect(await failed()).toBe(false);
+    expect(pricesIn(dealerA)).toEqual([10]);
+  });
+
+  it("ends the connection of a deleted dealer without touching its database again", async () => {
+    await connect(adminA);
+    await connect(adminB);
+    await service.handleCompanyDeletion(dealerA);
+    companies.delete(dealerA);
+    vendors.data.delete(dealerA);
+    await addTul();
+    await settled();
+    expect(vendors.data.has(dealerA)).toBe(false);
+    expect(pricesIn(dealerB)).toEqual([10]);
+    expect((await service.listDealers(await catalog())).map((r) => r.status).sort()).toEqual(["active", "ended"]);
+  });
+
+  it("closes everything when the company stops being a supplier, and keeps the catalog", async () => {
+    await addTul();
+    await connect(adminA);
+    await invite(adminB.phoneNumber);
+    expect(await service.countActiveDealers(supplierId)).toBe(1);
+    await service.setSupplier(supplierId, false);
+    await expect(catalog()).rejects.toMatchObject({statusCode: 403});
+    expect(await service.listInvites(adminB)).toEqual([]);
+    expect(vendors.in(dealerA)[0].supplierLink).toBe("ended");
+    await service.setSupplier(supplierId, true);
+    await settled();
+    expect((await service.getCatalog(await catalog())).products).toHaveLength(1);
+    expect(await service.countActiveDealers(supplierId)).toBe(0);
+    expect(vendors.in(supplierId)).toHaveLength(1);
+  });
+
+  it("does not reach another supplier's products and connections", async () => {
+    const {_id} = await invite(adminA.phoneNumber);
+    await addTul();
+    const productId = String(products.in()[0]._id);
+    await service.setSupplier(dealerB, true);
+    const other = await service.requireCatalog(adminB);
+    await expect(service.approveDealer(other, _id)).rejects.toMatchObject({statusCode: 404});
+    await expect(service.updateRule(other, _id, none)).rejects.toMatchObject({statusCode: 404});
+    await expect(service.deleteProduct(other, productId)).rejects.toMatchObject({statusCode: 404});
+    expect(products.in()).toHaveLength(1);
+  });
+});
+
+describe("helpers", () => {
+  it("finds a free vendor name", () => {
+    expect(freeVendorName("Örnek", [])).toBe("Örnek");
+    expect(freeVendorName("Örnek", ["ÖRNEK"])).toBe("Örnek (bağlı)");
+    expect(freeVendorName("Örnek", ["örnek", "Örnek (bağlı)"])).toBe("Örnek (bağlı 2)");
+  });
+
+  it("builds separate uniqueness keys", () => {
+    expect(phoneKey("v", "+90")).toBe("v:+90");
+    expect(dealerKey("v", "c")).toBe("v:c");
+  });
+});

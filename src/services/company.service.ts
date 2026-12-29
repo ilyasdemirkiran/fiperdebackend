@@ -1,7 +1,7 @@
 import { CompanyRepository } from "@/repositories/company.repository";
 import { CompanyInviteRepository } from "@/repositories/company-invite.repository";
 import { UserRepository } from "@/repositories/user.repository";
-import { ManagementService } from "@/services/management.service";
+import { SupplierService } from "@/services/supplier.service";
 import { VendorRepository } from "@/repositories/vendor.repository";
 import { AppError } from "@/middleware/error-handler";
 import { Timestamp } from "firebase-admin/firestore";
@@ -22,15 +22,18 @@ export class CompanyService {
   private companyRepo: CompanyRepository;
   private inviteRepo: CompanyInviteRepository;
   private userRepo: UserRepository;
+  private supplierService: Pick<SupplierService, "handleCompanyDeletion">;
 
   constructor(
     companyRepo?: CompanyRepository,
     inviteRepo?: CompanyInviteRepository,
-    userRepo?: UserRepository
+    userRepo?: UserRepository,
+    supplierService?: Pick<SupplierService, "handleCompanyDeletion">
   ) {
     this.companyRepo = companyRepo ?? new CompanyRepository();
     this.inviteRepo = inviteRepo ?? new CompanyInviteRepository();
     this.userRepo = userRepo ?? new UserRepository();
+    this.supplierService = supplierService ?? new SupplierService();
   }
 
   async createCompany(userId: string, name: string): Promise<Company> {
@@ -532,6 +535,9 @@ export class CompanyService {
     if (company.creatorUserId !== userId) {
       throw new AppError(403, "Only the company owner can delete the company");
     }
+
+    // 0. Tedarikçi bağlantıları biter: sonraki aktarım silinen veritabanını yeniden oluşturmasın
+    await this.supplierService.handleCompanyDeletion(companyId);
 
     // 1. Reset all users in the company
     const users = await this.userRepo.findByCompanyId(companyId);

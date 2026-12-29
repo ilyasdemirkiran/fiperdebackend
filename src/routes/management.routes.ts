@@ -169,6 +169,13 @@ managementRoutes.put("/companies/:id/demo", async (c) => {
   return c.json(successResponse(toResponse(company)));
 });
 
+// PUT /management/companies/:id/supplier - Make the company a supplier or end it (sudo only)
+managementRoutes.put("/companies/:id/supplier", async (c) => {
+  const {isSupplier} = z.object({isSupplier: z.boolean()}).parse(await c.req.json());
+  const company = await getManagementService().setCompanySupplierStatus(c.req.param("id"), isSupplier);
+  return c.json(successResponse(toResponse(company)));
+});
+
 // =====================
 // VENDOR ENDPOINTS
 // =====================

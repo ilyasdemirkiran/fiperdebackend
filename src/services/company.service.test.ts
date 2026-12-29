@@ -19,6 +19,8 @@ mock.module("@/config/database", () => ({
   dropCompanyDatabase: mockDropCompanyDatabase,
 }));
 
+const mockHandleCompanyDeletion = mock(async () => {});
+
 describe("CompanyService Unit Tests", () => {
   let companyService: CompanyService;
   let mockCompanyRepo: Partial<CompanyRepository>;
@@ -72,7 +74,8 @@ describe("CompanyService Unit Tests", () => {
     companyService = new CompanyService(
       mockCompanyRepo as CompanyRepository,
       mockInviteRepo as CompanyInviteRepository,
-      mockUserRepo as UserRepository
+      mockUserRepo as UserRepository,
+      { handleCompanyDeletion: mockHandleCompanyDeletion }
     );
   });
 

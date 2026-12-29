@@ -6,6 +6,7 @@ import type {Vendor} from "@/types/vendor/vendor";
 import type {Product} from "@/types/vendor/product/product";
 import type {ProductCategoryDb} from "@/types/vendor/product/product_category";
 import type {CompanyInvite} from "@/types/company/company_invite";
+import type {SupplierLink} from "@/types/supplier/supplier_link";
 import type {Subscription} from "@/types/subscription/subscription";
 import type {VendorDocument} from "@/types/vendor/vendor_document";
 import type {VendorPriceRate} from "@/types/vendor/vendor_price_rate";
@@ -21,6 +22,7 @@ export const CORE_COLLECTIONS = {
   subscriptions: "subscriptions",
   companyNotes: "company_notes",
   currencyRates: "currency_rates",
+  supplierLinks: "supplier_links",
 
   vendors: {
     vendors: "vendors",
@@ -89,4 +91,8 @@ export function getCompanyNotesCollection(): Collection<CompanyNoteDb> {
 
 export function getCurrencyRatesCollection(): Collection<CurrencyRatesDb> {
   return getCoreDatabase().collection<CurrencyRatesDb>(CORE_COLLECTIONS.currencyRates);
+}
+
+export function getSupplierLinksCollection(): Collection<SupplierLink> {
+  return getCoreDatabase().collection<SupplierLink>(CORE_COLLECTIONS.supplierLinks);
 }
