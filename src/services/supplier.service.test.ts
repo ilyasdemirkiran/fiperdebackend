@@ -381,7 +381,7 @@ describe("SupplierService", () => {
     await expect(addTul(5)).rejects.toMatchObject({code: "PRICE_TOO_LOW_FOR_DEALERS", details: {dealers: ["Perdeci"]}});
   });
 
-  it("answers the same for registered and unregistered numbers, and hides the dealer's rejection", async () => {
+  it("answers the same for registered and unregistered numbers, and shows the dealer's rejection", async () => {
     const registered = await invite(adminA.phoneNumber);
     const unknown = await invite("0532 000 00 99");
     expect(Object.keys(registered)).toEqual(Object.keys(unknown));
@@ -390,8 +390,36 @@ describe("SupplierService", () => {
     await service.rejectInvite(adminA, registered._id);
     expect(await service.listInvites(adminA)).toEqual([]);
     const row = (await service.listDealers(await catalogs())).find((r) => r._id === registered._id)!;
-    expect(row).toEqual(registered);
+    expect(row).toEqual({...registered, rejected: true});
+    expect(bumps.at(-1)).toBe(supplierId);
     await expect(service.acceptInvite(adminA, registered._id)).rejects.toMatchObject({code: "INVITE_NOT_PENDING"});
+  });
+
+  it("replaces a rejected invite when the dealer is invited again, and lets it be removed", async () => {
+    const first = await invite(adminA.phoneNumber);
+    await service.rejectInvite(adminA, first._id);
+    const second = await invite(adminA.phoneNumber);
+    const rows = async () => (await service.listDealers(await catalogs())).map((r) => [r._id, r.rejected]);
+    expect(await rows()).toEqual([[second._id, undefined]]);
+    expect(await service.listInvites(adminA)).toHaveLength(1);
+    await service.rejectInvite(adminA, second._id);
+    await service.cancelInvite(await catalog(), second._id);
+    expect(await rows()).toEqual([]);
+  });
+
+  it("invites again to a rejected catalog only when it is chosen", async () => {
+    const second = (await service.createCatalog(seller, "İkinci Katalog"))._id;
+    const secondVendor = service.pickCatalog(await catalogs(), second);
+    const linkId = await connect(adminA);
+    const {_id} = await service.inviteDealer({phone: adminA.phoneNumber, label: "Ay", catalogs: [{vendor: secondVendor, rule: none}]});
+    await service.rejectInvite(adminA, _id);
+    const own = {vendor: await catalog(), rule: none};
+    await service.setDealerCatalogs(await catalogs(), linkId, [own]);
+    const row = async () => (await service.listDealers(await catalogs())).find((r) => r.catalogId === second);
+    expect(await row()).toMatchObject({_id, rejected: true});
+    await service.setDealerCatalogs(await catalogs(), linkId, [own, {vendor: secondVendor, rule: none}]);
+    expect((await row())!.rejected).toBeUndefined();
+    expect(await service.listInvites(adminA)).toHaveLength(1);
   });
 
   it("refuses a second open invite and the supplier's own team, allows inviting again after it closed", async () => {
@@ -818,7 +846,7 @@ describe("SupplierService", () => {
       const invited = await invite(adminA.phoneNumber);
       await service.rejectInvite(adminA, invited._id);
       const {_id} = await apply();
-      expect((await service.listApplications(await catalogs()))[0]!.links).toEqual([{catalogId: invited.catalogId, status: "pending", rule: none}]);
+      expect((await service.listApplications(await catalogs()))[0]!.links).toEqual([{catalogId: invited.catalogId, status: "pending", rejected: true, rule: none}]);
       await approve(_id, plusTwo);
       expect((await service.listDealers(await catalogs())).map((r) => [r._id, r.status])).toEqual([[invited._id, "active"]]);
       expect(pricesIn(dealerA)).toEqual([12]);

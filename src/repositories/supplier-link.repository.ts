@@ -82,7 +82,7 @@ export class SupplierLinkRepository {
     return result.modifiedCount > 0;
   }
 
-  /** Perdecinin reddi: tedarikçide davet "bekliyor" kalır */
+  /** Perdecinin reddi: durum `pending` kalır, tedarikçi "Reddedildi" görür */
   async markRejectedByDealer(id: ObjectId): Promise<boolean> {
     const result = await this.getCollection().updateOne(
       {_id: id, status: "pending", dealerRejectedAt: {$exists: false}},

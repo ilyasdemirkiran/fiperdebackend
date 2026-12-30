@@ -40,7 +40,7 @@ export type CatalogProduct = Pick<Product, "name" | "price" | "currency"> & {
 };
 type CatalogInfo = Pick<Vendor, "name" | "phone" | "city" | "district" | "address" | "description">;
 
-/** Tedarikçinin gördüğü perdeci satırı. Perdecinin kimliği, reddi ve başka hiçbir verisi yazılmaz. */
+/** Tedarikçinin gördüğü perdeci satırı. Perdecinin kimliği ve başka hiçbir verisi yazılmaz. */
 export interface DealerRow {
   _id: string;
   label: string;
@@ -48,6 +48,8 @@ export interface DealerRow {
   /** Perdeci kabul ettikten sonra kayıtlı firma adı */
   companyName?: string;
   status: "pending" | "awaiting_approval" | "active" | "ended";
+  /** Perdeci daveti reddetti. Durum "pending" kalır: yeni durumu tanımayan eski uygulama bozulmasın */
+  rejected?: true;
   rule: PriceRule;
   syncFailed: boolean;
   catalogId: string;
@@ -71,7 +73,7 @@ export interface DealerApplicationRow {
   companyName: string;
   phone: string;
   /** Bu perdeciyle süren davet ve bağlantılar: onay penceresinde işaretli gelir */
-  links: Pick<DealerRow, "catalogId" | "status" | "rule">[];
+  links: Pick<DealerRow, "catalogId" | "status" | "rejected" | "rule">[];
 }
 
 /** Perdecinin kendi başvurusu. Numaranın tedarikçiye ait olup olmadığı yazılmaz. */
@@ -460,7 +462,7 @@ export class SupplierService {
   /** Yeni liste fiyatı, açık davetler dahil hiçbir perdecide sıfıra düşmemeli */
   private async assertPricesStayPositive(vendor: Vendor, products: Pick<Product, "price" | "currency">[]): Promise<void> {
     const links = await this.dealerLinks(vendor, OPEN_LINK_STATUSES);
-    const dealers = links.filter((link) => productsBelowZero(products, link.rule).length > 0).map((link) => link.dealerLabel);
+    const dealers = links.filter((link) => !isRejectedInvite(link) && productsBelowZero(products, link.rule).length > 0).map((link) => link.dealerLabel);
     if (dealers.length > 0) {
       throw new AppError(400, "List price is too low for some dealers", "PRICE_TOO_LOW_FOR_DEALERS", {dealers});
     }
@@ -520,12 +522,16 @@ export class SupplierService {
     for (const {vendor, rule} of input.catalogs) {
       await this.assertRuleKeepsPricesPositive(vendor, rule);
       const open = await this.dealerLinks(vendor, OPEN_LINK_STATUSES);
-      if (open.some((link) => link.invitedPhone === phone)) throw alreadyInvited();
+      if (open.some((link) => link.invitedPhone === phone && !isRejectedInvite(link))) throw alreadyInvited();
     }
 
     const rows: DealerRow[] = [];
     for (const {vendor, rule} of input.catalogs) {
       const vendorId = vendor._id!.toString();
+      // Reddedilmiş davetin yerini yenisi alır
+      for (const old of await this.dealerLinks(vendor, ["pending"])) {
+        if (old.invitedPhone === phone && isRejectedInvite(old)) await this.links.changeStatus(old._id, "pending", "cancelled");
+      }
       try {
         const link = await this.links.create({
           vendorId,
@@ -585,7 +591,7 @@ export class SupplierService {
       const rules = new Map(selection.map(({vendor, rule}) => [String(vendor._id), rule]));
       const open = (await Promise.all(catalogs.map((vendor) => this.dealerLinks(vendor, OPEN_LINK_STATUSES))))
         .flat()
-        .filter((other) => isSameDealer(other, link));
+        .filter((other) => isSameDealer(other, link) && !isRejectedInvite(other)); // reddedilen seçilirse yeniden davet gider
       // Perdeci bu arada vazgeçtiyse onaylanacak bir şey yoktur
       if (isApproval && !open.some((other) => other._id.equals(link._id) && other.status === "awaiting_approval")) throw inviteClosed();
 
@@ -691,6 +697,7 @@ export class SupplierService {
           links: (await this.openLinksOfApplicant(catalogs, application)).map((link) => ({
             catalogId: link.vendorId,
             status: link.status as DealerRow["status"],
+            ...(isRejectedInvite(link) && {rejected: true as const}),
             rule: link.rule,
           })),
         }))
@@ -905,6 +912,7 @@ export class SupplierService {
   async rejectInvite(user: FIUser, linkId: string): Promise<void> {
     const {link} = await this.findInvite(user, linkId);
     if (!(await this.links.markRejectedByDealer(link._id))) throw inviteClosed();
+    await this.companies.bumpCatalogVersion(link.supplierCompanyId);
   }
 
   /** Onay beklerken vazgeçme: davet yeniden yanıtlanabilir olur */
@@ -972,6 +980,8 @@ const toCatalogProduct = ({_id, name, code, price, currency, description, catego
 /** Perdeciye açılacak katalog ve fiyat farkı */
 type CatalogRule = {vendor: Vendor; rule: PriceRule};
 
+const isRejectedInvite = (link: SupplierLink): boolean => link.status === "pending" && !!link.dealerRejectedAt;
+
 /** Aynı numara ya da kabul etmiş aynı firma */
 const isSameDealer = (a: SupplierLink, b: SupplierLink): boolean =>
   a.invitedPhone === b.invitedPhone || (!!a.dealerCompanyId && a.dealerCompanyId === b.dealerCompanyId);
@@ -991,6 +1001,7 @@ const toDealerRow = (link: StoredSupplierLink, catalogName: string, dealerId: st
   phone: link.invitedPhone,
   ...(companyName && {companyName}),
   status: link.status as DealerRow["status"],
+  ...(isRejectedInvite(link) && {rejected: true as const}),
   rule: link.rule,
   syncFailed: link.status === "active" && link.syncStatus === "failed",
   catalogId: link.vendorId,

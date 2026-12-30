@@ -51,7 +51,7 @@ export interface SupplierLink {
   rule: PriceRule;
   /** Tedarikçinin kendi firmasındaki liste fiyatlı kopya; listelerde görünmez */
   own?: boolean;
-  /** Perdeci reddetti: kart kalkar, tedarikçiye bildirilmez */
+  /** Perdeci reddetti: kart kalkar, tedarikçi "Reddedildi" görür */
   dealerRejectedAt?: Timestamp;
   /** İlk aktarımda aynı adlı kayıtla birleştirilecek; aktarım bitince silinir */
   merge?: boolean;
