@@ -192,7 +192,7 @@ describe("SupplierService", () => {
   const connect = async (admin: any, rule: PriceRule = none, sameName?: "merge" | "separate") => {
     const {_id} = await invite(admin.phoneNumber, rule);
     await service.acceptInvite(admin, _id, sameName);
-    await service.approveDealer(await catalog(), _id);
+    await service.approveDealer(await catalogs(), _id);
     await settled();
     return _id;
   };
@@ -252,7 +252,7 @@ describe("SupplierService", () => {
     const {_id} = await invite(adminA.phoneNumber, plusTwo);
     await service.acceptInvite(adminA, _id);
     expect(vendors.in(dealerA)).toEqual([]);
-    await service.approveDealer(await catalog(), _id);
+    await service.approveDealer(await catalogs(), _id);
     await connect(adminB, {type: "percent", direction: "increase", value: 15});
     expect(pricesIn(dealerA)).toEqual([12]);
     expect(pricesIn(dealerB)).toEqual([11.5]);
@@ -539,7 +539,7 @@ describe("SupplierService", () => {
     const productId = String(products.in()[0]._id);
     await service.setSupplier(dealerB, true);
     const other = (await service.requireCatalogs(adminB))[0]!;
-    await expect(service.approveDealer(other, _id)).rejects.toMatchObject({statusCode: 404});
+    await expect(service.approveDealer([other], _id)).rejects.toMatchObject({statusCode: 404});
     await expect(service.updateRule(other, _id, none)).rejects.toMatchObject({statusCode: 404});
     await expect(service.deleteProduct(other, productId)).rejects.toMatchObject({statusCode: 404});
     expect(products.in()).toHaveLength(1);
@@ -593,11 +593,53 @@ describe("SupplierService", () => {
 
       const rows = await service.listDealers(await catalogs());
       expect(new Set(rows.map((r) => r.dealerId)).size).toBe(1);
-      await service.approveDealer(await catalog(), rows[0]!._id);
+      await service.approveDealer(await catalogs(), rows[0]!._id, [{vendor: await catalog(), rule: none}, {vendor: second, rule: plusTwo}]);
       await settled();
       expect(await rowsOf()).toEqual([["Örnek Kumaş", "active"], ["İkinci Katalog", "active"]]);
       expect(pricesIn(dealerA).sort()).toEqual([10, 22]);
       expect(await service.countActiveDealers(supplierId)).toBe(1);
+    });
+
+    it("opens only the catalogs chosen while approving", async () => {
+      await addTul();
+      const second = await addCatalog("İkinci Katalog");
+      const third = await addCatalog("Üçüncü Katalog");
+      const fourth = await addCatalog("Dördüncü Katalog");
+      await inviteTo(adminA, {vendor: await catalog(), rule: none}, {vendor: second, rule: none}, {vendor: third, rule: none});
+      const invites = await service.listInvites(adminA);
+      for (const {_id} of invites.slice(0, 2)) await service.acceptInvite(adminA, _id);
+      const [row] = await service.listDealers(await catalogs());
+
+      await service.approveDealer(await catalogs(), row!._id, [{vendor: second, rule: plusTwo}, {vendor: fourth, rule: none}]);
+      await settled();
+      expect(await rowsOf()).toEqual([["İkinci Katalog", "active"], ["Dördüncü Katalog", "pending"]]);
+      expect(pricesIn(dealerA)).toEqual([22]);
+      // Seçilmeyen katalog: kabul reddedildi, açık davet iptal oldu; perdeci artık bağlanamaz
+      await expect(service.acceptInvite(adminA, invites[2]!._id)).rejects.toMatchObject({code: "INVITE_NOT_PENDING"});
+      expect((await service.listInvites(adminA)).map((i) => i.supplierName)).toEqual(["Dördüncü Katalog"]);
+    });
+
+    it("approves only the tapped catalog when an older app sends no choice", async () => {
+      const second = await addCatalog("İkinci Katalog");
+      await inviteTo(adminA, {vendor: await catalog(), rule: none}, {vendor: second, rule: none});
+      for (const {_id} of await service.listInvites(adminA)) await service.acceptInvite(adminA, _id);
+      const [row] = await service.listDealers(await catalogs());
+      await service.approveDealer(await catalogs(), row!._id);
+      expect(await rowsOf()).toEqual([["Örnek Kumaş", "active"], ["İkinci Katalog", "awaiting_approval"]]);
+    });
+
+    it("changes nothing when a chosen rule is too low or the acceptance was withdrawn", async () => {
+      await addTul();
+      const second = await addCatalog("İkinci Katalog");
+      await inviteTo(adminA, {vendor: await catalog(), rule: none}, {vendor: second, rule: none});
+      for (const {_id} of await service.listInvites(adminA)) await service.acceptInvite(adminA, _id);
+      const [row] = await service.listDealers(await catalogs());
+      const tooLow: PriceRule = {type: "amount", direction: "discount", amounts: {TRY: 25}};
+      await expect(service.approveDealer(await catalogs(), row!._id, [{vendor: second, rule: tooLow}])).rejects.toMatchObject({code: "RULE_PRICE_TOO_LOW"});
+      expect(await rowsOf()).toEqual([["Örnek Kumaş", "awaiting_approval"], ["İkinci Katalog", "awaiting_approval"]]);
+      await service.withdrawAcceptance(adminA, row!._id);
+      await expect(service.approveDealer(await catalogs(), row!._id, [{vendor: second, rule: none}])).rejects.toMatchObject({code: "INVITE_NOT_PENDING"});
+      expect(await rowsOf()).toEqual([["Örnek Kumaş", "pending"], ["İkinci Katalog", "awaiting_approval"]]);
     });
 
     it("rejects every waiting catalog of the dealer at once", async () => {
@@ -639,7 +681,7 @@ describe("SupplierService", () => {
       const second = await addCatalog("İkinci Katalog");
       const {_id} = await inviteTo(adminA, {vendor: second, rule: plusTwo});
       await service.acceptInvite(adminA, _id);
-      await service.approveDealer(second, _id);
+      await service.approveDealer(await catalogs(), _id);
       await inviteTo(adminB, {vendor: second, rule: none});
       await settled();
 

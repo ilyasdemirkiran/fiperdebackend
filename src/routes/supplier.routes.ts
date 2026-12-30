@@ -52,17 +52,21 @@ const adjustPricesSchema = z.object({
   rule: priceRuleSchema.refine((rule) => rule.type !== "none", "İndirim ya da zam seçilmeli"),
 });
 
+/** Perdeciye açılacak kataloglar, her biri kendi farkıyla */
+const catalogRulesSchema = z
+  .array(z.object({catalogId: z.string(), rule: priceRuleSchema}))
+  .min(1)
+  .max(50)
+  .refine((items) => new Set(items.map((item) => item.catalogId)).size === items.length, "Katalog bir kez seçilebilir");
+const pickCatalogRules = (c: SupplierContext, items: z.infer<typeof catalogRulesSchema>) =>
+  items.map(({catalogId, rule}) => ({vendor: service.pickCatalog(c.get("catalogs"), catalogId), rule}));
+
 const inviteSchema = z.object({
   phone: phoneNumberSchema,
   label: z.string().trim().min(2).max(100),
   /** Katalog seçimini bilmeyen eski uygulama yalnızca `rule` gönderir: ilk kataloğa davet eder */
   rule: priceRuleSchema.optional(),
-  catalogs: z
-    .array(z.object({catalogId: z.string(), rule: priceRuleSchema}))
-    .min(1)
-    .max(50)
-    .refine((items) => new Set(items.map((item) => item.catalogId)).size === items.length, "Katalog bir kez seçilebilir")
-    .optional(),
+  catalogs: catalogRulesSchema.optional(),
 }).refine((input) => input.rule || input.catalogs, "Fiyat farkı gerekli");
 
 const newCatalogSchema = z.object({name: z.string().trim().min(2).max(100)});
@@ -139,7 +143,7 @@ supplierRoutes.get("/dealers", async (c) => c.json(successResponse(await service
 supplierRoutes.post("/dealers", async (c) => {
   const input = inviteSchema.parse(await c.req.json());
   const catalogs = input.catalogs
-    ? input.catalogs.map(({catalogId, rule}) => ({vendor: service.pickCatalog(c.get("catalogs"), catalogId), rule}))
+    ? pickCatalogRules(c, input.catalogs)
     : [{vendor: service.pickCatalog(c.get("catalogs")), rule: input.rule!}];
   return c.json(successResponse(await service.inviteDealer({phone: input.phone, label: input.label, catalogs})), 201);
 });
@@ -150,8 +154,15 @@ supplierRoutes.put("/dealers/:id/rule", async (c) => {
   return c.json(successResponse({}));
 });
 
+supplierRoutes.post("/dealers/:id/approve", async (c) => {
+  // Eski uygulama gövde göndermez; bozuk gövde ise seçimsiz sayılmaz
+  const body = await c.req.text();
+  const {catalogs} = z.object({catalogs: catalogRulesSchema.optional()}).parse(body ? JSON.parse(body) : {});
+  await service.approveDealer(c.get("catalogs"), c.req.param("id"), catalogs && pickCatalogRules(c, catalogs));
+  return c.json(successResponse({}));
+});
+
 const dealerActions = {
-  approve: (vendor: Vendor, id: string) => service.approveDealer(vendor, id),
   reject: (vendor: Vendor, id: string) => service.rejectDealer(vendor, id),
   cancel: (vendor: Vendor, id: string) => service.cancelInvite(vendor, id),
   end: (vendor: Vendor, id: string) => service.endBySupplier(vendor, id),

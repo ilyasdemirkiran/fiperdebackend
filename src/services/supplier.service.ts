@@ -532,14 +532,44 @@ export class SupplierService {
     await this.sync.requestLinkSync(link);
   }
 
-  /** Perdeci bir kez onaylanır: onay bekleyen öbür katalogları da bağlanır */
-  async approveDealer(vendor: Vendor, linkId: string): Promise<void> {
-    const link = await this.findOwnLink(vendor, linkId);
-    if (!(await this.links.changeStatus(link._id, "awaiting_approval", "active"))) throw inviteClosed();
-    await this.sync.requestLinkSync(link);
-    for (const other of await this.otherCatalogLinks(link, "awaiting_approval")) {
-      if (await this.links.changeStatus(other._id, "awaiting_approval", "active")) await this.sync.requestLinkSync(other);
+  /**
+   * Tedarikçi onaylarken perdecinin göreceği katalogları seçer (`selection`, her biri kendi farkıyla). Seçim kesindir:
+   * seçilmeyen katalogda bekleyen kabul reddedilir, yanıtlanmamış davet iptal olur (yoksa bağlı perdeci onu onaysız
+   * alırdı). Perdecinin hiç davet edilmediği katalog seçilirse davet gider.
+   * Seçim göndermeyen eski uygulama yalnızca bastığı bağlantıyı onaylar.
+   */
+  async approveDealer(catalogs: Vendor[], linkId: string, selection?: {vendor: Vendor; rule: PriceRule}[]): Promise<void> {
+    const link = await this.findOwnLink(await this.catalogOfLink(catalogs, linkId), linkId);
+    if (!selection) {
+      if (!(await this.links.changeStatus(link._id, "awaiting_approval", "active"))) throw inviteClosed();
+      await this.sync.requestLinkSync(link);
+      return;
     }
+
+    await runExclusive(`approve:${link.supplierCompanyId}`, async () => {
+      for (const {vendor, rule} of selection) await this.assertRuleKeepsPricesPositive(vendor, rule);
+      const rules = new Map(selection.map(({vendor, rule}) => [String(vendor._id), rule]));
+      const open = (await Promise.all(catalogs.map((vendor) => this.dealerLinks(vendor, OPEN_LINK_STATUSES))))
+        .flat()
+        .filter((other) => isSameDealer(other, link));
+      if (!open.some((other) => other._id.equals(link._id) && other.status === "awaiting_approval")) throw inviteClosed();
+
+      for (const item of open.filter((other) => other.status !== "active")) {
+        const rule = rules.get(item.vendorId);
+        if (!rule) {
+          await this.links.changeStatus(item._id, item.status, item.status === "pending" ? "cancelled" : "rejected");
+          continue;
+        }
+        await this.links.setRule(item._id, rule);
+        if (item.status !== "awaiting_approval") continue;
+        if (!(await this.links.changeStatus(item._id, "awaiting_approval", "active"))) throw inviteClosed();
+        await this.sync.requestLinkSync(item);
+      }
+
+      const uninvited = selection.filter(({vendor}) => !open.some((other) => other.vendorId === String(vendor._id)));
+      if (uninvited.length > 0) await this.inviteDealer({phone: link.invitedPhone, label: link.dealerLabel, catalogs: uninvited});
+      await this.notifyInvitee(link);
+    });
   }
 
   async rejectDealer(vendor: Vendor, linkId: string): Promise<void> {
