@@ -128,7 +128,8 @@ describe("SupplierService", () => {
       findById: async (id: string, companyId?: string) => vendors.in(companyId).find((v) => String(v._id) === id) ?? null,
       findByIds: async (ids: string[]) => vendors.in().filter((v) => ids.includes(String(v._id))),
       findAll: async (companyId?: string) => [...vendors.in(companyId)],
-      findByOwnerCompanyId: async (id: string) => vendors.in().find((v) => v.ownerCompanyId === id) ?? null,
+      findAllByOwnerCompanyId: async (id: string) => vendors.in().filter((v) => v.ownerCompanyId === id),
+      delete: async (id: string, companyId = "master") => void vendors.data.set(companyId, vendors.in(companyId).filter((v) => String(v._id) !== id)),
       findBySourceVendorId: async (id: string, companyId: string) => vendors.in(companyId).find((v) => v.sourceVendorId === id) ?? null,
       setFields: async (id: string, set: any, unset: string[], companyId?: string) => vendors.patch(id, set, unset, companyId),
     };
@@ -149,6 +150,8 @@ describe("SupplierService", () => {
       setCategory: async (companyId: string | undefined, ids: string[], categoryId: string | null) =>
         ids.filter((id) => products.patch(id, categoryId ? {categoryId} : {}, categoryId ? [] : ["categoryId"], companyId)).length,
       delete: async (id: string) => products.data.set("master", products.in().filter((p) => String(p._id) !== id)),
+      deleteByVendorId: async (id: string, companyId = "master") =>
+        void products.data.set(companyId, products.in(companyId).filter((p) => String(p.vendorId) !== id)),
       clearSource: async (vendorId: string, companyId: string) => byVendor(vendorId, companyId).forEach((p) => delete p.sourceProductId),
     };
     const companyRepo = {
@@ -167,7 +170,7 @@ describe("SupplierService", () => {
     };
     const sync = new SupplierSyncService(links as any, vendorRepo as any, productRepo as any, companyRepo as any, [1, 1]);
     const photos = {listByProduct: async () => photoIds};
-    service = new SupplierService(links as any, vendorRepo as any, productRepo as any, companyRepo as any, userRepo as any, {} as any, sync, photos as any);
+    service = new SupplierService(links as any, vendorRepo as any, productRepo as any, companyRepo as any, userRepo as any, {deleteByVendorId: async () => 0} as any, sync, photos as any);
     photoIds.clear();
     await service.setSupplier(supplierId, true);
   });
@@ -180,11 +183,12 @@ describe("SupplierService", () => {
     }
     throw new Error("sync did not settle");
   };
-  const catalog = () => service.requireCatalog(seller);
+  const catalogs = () => service.requireCatalogs(seller);
+  const catalog = async () => (await catalogs())[0]!;
   const none: PriceRule = {type: "none"};
   const plusTwo: PriceRule = {type: "amount", direction: "increase", amounts: {TRY: 2}};
   const addTul = async (price = 10) => service.addProducts(await catalog(), [{name: "Tül", code: "T1", price, currency: "TRY"}]);
-  const invite = async (phone: string, rule: PriceRule = none) => service.inviteDealer(await catalog(), {phone, label: "Perdeci", rule});
+  const invite = async (phone: string, rule: PriceRule = none) => service.inviteDealer({phone, label: "Perdeci", catalogs: [{vendor: await catalog(), rule}]});
   const connect = async (admin: any, rule: PriceRule = none, sameName?: "merge" | "separate") => {
     const {_id} = await invite(admin.phoneNumber, rule);
     await service.acceptInvite(admin, _id, sameName);
@@ -202,7 +206,7 @@ describe("SupplierService", () => {
     await service.setSupplier(supplierId, true);
     expect(vendors.in()).toHaveLength(1);
     expect(links.rows).toHaveLength(1);
-    expect(await service.listDealers(await catalog())).toEqual([]);
+    expect(await service.listDealers(await catalogs())).toEqual([]);
   });
 
   it("shows dealers the catalog name instead of the company name", async () => {
@@ -210,8 +214,8 @@ describe("SupplierService", () => {
     await settled();
     expect(companies.get(dealerB).name).toBe("Gün Perde");
     expect(vendors.in(dealerB)[0].name).toBe("Rens");
-    const rens = await service.requireCatalog(adminB);
-    await service.inviteDealer(rens, {phone: adminA.phoneNumber, label: "Ay", rule: none});
+    const [rens] = await service.requireCatalogs(adminB);
+    await service.inviteDealer({phone: adminA.phoneNumber, label: "Ay", catalogs: [{vendor: rens!, rule: none}]});
     const invites = await service.listInvites(adminA);
     expect(invites[0]!.supplierName).toBe("Rens");
     expect(JSON.stringify(invites)).not.toContain("Gün Perde");
@@ -235,12 +239,12 @@ describe("SupplierService", () => {
     expect(await service.findCatalogProductId(adminA, productId)).toBeUndefined();
     await service.setSupplier(dealerB, true);
     expect(await service.findCatalogProductId(adminB, productId)).toBeUndefined();
-    await expect(service.addPhoto(await service.requireCatalog(adminB), productId, null)).rejects.toMatchObject({statusCode: 404});
+    await expect(service.addPhoto((await service.requireCatalogs(adminB))[0]!, productId, null)).rejects.toMatchObject({statusCode: 404});
   });
 
   it("lets only admins of supplier companies in", async () => {
-    await expect(service.requireCatalog(adminA)).rejects.toMatchObject({statusCode: 403});
-    await expect(service.requireCatalog({...seller, role: "user"})).rejects.toMatchObject({statusCode: 403});
+    await expect(service.requireCatalogs(adminA)).rejects.toMatchObject({statusCode: 403});
+    await expect(service.requireCatalogs({...seller, role: "user"})).rejects.toMatchObject({statusCode: 403});
   });
 
   it("sends each dealer its own price and nothing before the approval", async () => {
@@ -261,9 +265,9 @@ describe("SupplierService", () => {
     await addTul();
     const linkId = await connect(adminA, plusTwo);
     Object.assign(products.in(dealerA)[0], {salePrice: 30, vatRate: 20});
-    const [product] = (await service.getCatalog(await catalog())).products;
+    const [product] = (await service.getCatalog(await catalog(), await catalogs())).products;
     photoIds.set(String(product!._id), ["f1", "f2"]);
-    expect((await service.getCatalog(await catalog())).products[0]).toMatchObject({photos: ["f1", "f2"]});
+    expect((await service.getCatalog(await catalog(), await catalogs())).products[0]).toMatchObject({photos: ["f1", "f2"]});
     await service.updateProduct(await catalog(), product!._id, {name: "Tül", code: "T1", price: 20, currency: "TRY"});
     await settled();
     expect(products.in(dealerA)[0]).toMatchObject({price: 22, salePrice: 30, vatRate: 20});
@@ -352,10 +356,11 @@ describe("SupplierService", () => {
     const registered = await invite(adminA.phoneNumber);
     const unknown = await invite("0532 000 00 99");
     expect(Object.keys(registered)).toEqual(Object.keys(unknown));
-    expect({...registered, _id: "", phone: ""}).toEqual({...unknown, _id: "", phone: ""});
+    expect(registered.dealerId).toBe(registered._id); // davetin kendi kimliği, perdeciyi ele vermez
+    expect({...registered, _id: "", dealerId: "", phone: ""}).toEqual({...unknown, _id: "", dealerId: "", phone: ""});
     await service.rejectInvite(adminA, registered._id);
     expect(await service.listInvites(adminA)).toEqual([]);
-    const row = (await service.listDealers(await catalog())).find((r) => r._id === registered._id)!;
+    const row = (await service.listDealers(await catalogs())).find((r) => r._id === registered._id)!;
     expect(row).toEqual(registered);
     await expect(service.acceptInvite(adminA, registered._id)).rejects.toMatchObject({code: "INVITE_NOT_PENDING"});
   });
@@ -399,12 +404,12 @@ describe("SupplierService", () => {
   it("withdraws an acceptance and rejects a request", async () => {
     const {_id} = await invite(adminA.phoneNumber);
     await service.acceptInvite(adminA, _id);
-    expect(await service.listDealers(await catalog())).toMatchObject([{status: "awaiting_approval", companyName: "Ay Perde"}]);
+    expect(await service.listDealers(await catalogs())).toMatchObject([{status: "awaiting_approval", companyName: "Ay Perde"}]);
     await service.withdrawAcceptance(adminA, _id);
-    expect((await service.listDealers(await catalog()))[0]).not.toHaveProperty("companyName");
+    expect((await service.listDealers(await catalogs()))[0]).not.toHaveProperty("companyName");
     await service.acceptInvite(adminA, _id);
     await service.rejectDealer(await catalog(), _id);
-    expect(await service.listDealers(await catalog())).toEqual([]);
+    expect(await service.listDealers(await catalogs())).toEqual([]);
     expect(await service.listInvites(adminA)).toEqual([]);
   });
 
@@ -464,12 +469,12 @@ describe("SupplierService", () => {
     await settled();
     expect(vendors.in(dealerA)[0].supplierLink).toBe("ended");
     expect(pricesIn(dealerA)).toEqual([12]);
-    expect(await service.listDealers(await catalog())).toMatchObject([{status: "ended"}]);
+    expect(await service.listDealers(await catalogs())).toMatchObject([{status: "ended"}]);
 
     const linkId = await connect(adminA);
     expect(vendors.in(dealerA)).toHaveLength(1);
     expect(pricesIn(dealerA)).toEqual([10, 50]);
-    expect(await service.listDealers(await catalog())).toMatchObject([{_id: linkId, status: "active"}]);
+    expect(await service.listDealers(await catalogs())).toMatchObject([{_id: linkId, status: "active"}]);
     await service.endBySupplier(await catalog(), linkId);
     expect(vendors.in(dealerA)[0].supplierLink).toBe("ended");
   });
@@ -481,7 +486,7 @@ describe("SupplierService", () => {
     await addTul();
     await settled();
     expect(pricesIn(dealerB)).toEqual([10]);
-    const failed = async () => (await service.listDealers(await catalog())).find((r) => r._id === linkA)!.syncFailed;
+    const failed = async () => (await service.listDealers(await catalogs())).find((r) => r._id === linkA)!.syncFailed;
     expect(await failed()).toBe(true);
     failingCompany = null;
     await service.retrySync(await catalog(), linkA);
@@ -500,7 +505,7 @@ describe("SupplierService", () => {
     await settled();
     expect(vendors.data.has(dealerA)).toBe(false);
     expect(pricesIn(dealerB)).toEqual([10]);
-    expect((await service.listDealers(await catalog())).map((r) => r.status).sort()).toEqual(["active", "ended"]);
+    expect((await service.listDealers(await catalogs())).map((r) => r.status).sort()).toEqual(["active", "ended"]);
   });
 
   it("closes everything when the company stops being a supplier, and keeps the catalog", async () => {
@@ -514,7 +519,7 @@ describe("SupplierService", () => {
     expect(vendors.in(dealerA)[0].supplierLink).toBe("ended");
     await service.setSupplier(supplierId, true);
     await settled();
-    expect((await service.getCatalog(await catalog())).products).toHaveLength(1);
+    expect((await service.getCatalog(await catalog(), await catalogs())).products).toHaveLength(1);
     expect(await service.countActiveDealers(supplierId)).toBe(0);
     expect(vendors.in(supplierId)).toHaveLength(1);
   });
@@ -533,11 +538,131 @@ describe("SupplierService", () => {
     await addTul();
     const productId = String(products.in()[0]._id);
     await service.setSupplier(dealerB, true);
-    const other = await service.requireCatalog(adminB);
+    const other = (await service.requireCatalogs(adminB))[0]!;
     await expect(service.approveDealer(other, _id)).rejects.toMatchObject({statusCode: 404});
     await expect(service.updateRule(other, _id, none)).rejects.toMatchObject({statusCode: 404});
     await expect(service.deleteProduct(other, productId)).rejects.toMatchObject({statusCode: 404});
     expect(products.in()).toHaveLength(1);
+  });
+
+  describe("multiple catalogs", () => {
+    const addCatalog = async (name: string) => {
+      const {_id} = await service.createCatalog(seller, name);
+      const vendor = service.pickCatalog(await catalogs(), _id);
+      await service.addProducts(vendor, [{name: `${name} Tül`, price: 20, currency: "TRY"}]);
+      return vendor;
+    };
+    const inviteTo = async (admin: any, ...items: {vendor: any; rule: PriceRule}[]) =>
+      service.inviteDealer({phone: admin.phoneNumber, label: "Perdeci", catalogs: items});
+    const rowsOf = async () => (await service.listDealers(await catalogs())).map((r) => [r.catalogName, r.status]);
+
+    it("opens another catalog with its own copy and rejects a taken name", async () => {
+      await addTul();
+      await addCatalog("Rens");
+      await settled();
+      expect((await catalogs()).map((v) => v.name)).toEqual(["Örnek Kumaş", "Rens"]);
+      expect(vendors.in(supplierId).map((v) => [v.name, v.supplierLink])).toEqual([["Örnek Kumaş", "own"], ["Rens", "own"]]);
+      expect(pricesIn(supplierId)).toEqual([10, 20]);
+      await expect(service.createCatalog(seller, " rens ")).rejects.toMatchObject({code: "CATALOG_NAME_TAKEN"});
+      await expect(service.updateInfo(await catalog(), {name: "RENS"}, await catalogs())).rejects.toMatchObject({code: "CATALOG_NAME_TAKEN"});
+      await expect(service.createCatalog(adminA, "X Kumaş")).rejects.toMatchObject({statusCode: 403});
+    });
+
+    it("finds the catalog of a product and a link, but never another supplier's", async () => {
+      await addTul();
+      const rens = await addCatalog("Rens");
+      await service.setSupplier(dealerB, true);
+      const others = await service.requireCatalogs(adminB);
+      const productId = String(products.in().find((p) => p.name === "Rens Tül")._id);
+      expect((await service.catalogOfProduct(await catalogs(), productId)).name).toBe("Rens");
+      expect(await service.findCatalogProductId(seller, productId)).toBe(productId);
+      await expect(service.catalogOfProduct(others, productId)).rejects.toMatchObject({statusCode: 404});
+      const {_id} = await inviteTo(adminA, {vendor: rens, rule: none});
+      expect((await service.catalogOfLink(await catalogs(), _id)).name).toBe("Rens");
+      await expect(service.catalogOfLink(others, _id)).rejects.toMatchObject({statusCode: 404});
+      expect(() => service.pickCatalog(others, String(rens._id))).toThrow();
+    });
+
+    it("invites to several catalogs at once and approves the dealer once, each with its own rule", async () => {
+      await addTul();
+      const rens = await addCatalog("Rens");
+      await inviteTo(adminA, {vendor: await catalog(), rule: none}, {vendor: rens, rule: plusTwo});
+      const invites = await service.listInvites(adminA);
+      expect(invites.map((i) => i.supplierName)).toEqual(["Örnek Kumaş", "Rens"]);
+      for (const {_id} of invites) expect(await service.acceptInvite(adminA, _id)).toEqual({connected: false});
+
+      const rows = await service.listDealers(await catalogs());
+      expect(new Set(rows.map((r) => r.dealerId)).size).toBe(1);
+      await service.approveDealer(await catalog(), rows[0]!._id);
+      await settled();
+      expect(await rowsOf()).toEqual([["Örnek Kumaş", "active"], ["Rens", "active"]]);
+      expect(pricesIn(dealerA).sort()).toEqual([10, 22]);
+      expect(await service.countActiveDealers(supplierId)).toBe(1);
+    });
+
+    it("rejects every waiting catalog of the dealer at once", async () => {
+      const rens = await addCatalog("Rens");
+      await inviteTo(adminA, {vendor: await catalog(), rule: none}, {vendor: rens, rule: none});
+      for (const {_id} of await service.listInvites(adminA)) await service.acceptInvite(adminA, _id);
+      const [row] = await service.listDealers(await catalogs());
+      await service.rejectDealer(await catalog(), row!._id);
+      expect(await rowsOf()).toEqual([]);
+    });
+
+    it("connects a new catalog without a second approval only for a connected dealer", async () => {
+      await connect(adminA);
+      const rens = await addCatalog("Rens");
+      const {_id} = await inviteTo(adminA, {vendor: rens, rule: none});
+      expect(vendors.in(dealerA).some((v) => v.name === "Rens")).toBe(false);
+      expect(await service.acceptInvite(adminA, _id)).toEqual({connected: true});
+      await settled();
+      expect(vendors.in(dealerA).some((v) => v.name === "Rens" && v.supplierLink === "active")).toBe(true);
+
+      const other = await inviteTo(adminB, {vendor: rens, rule: none});
+      expect(await service.acceptInvite(adminB, other._id)).toEqual({connected: false});
+      expect(vendors.in(dealerB)).toEqual([]);
+    });
+
+    it("creates no invite when one of the catalogs is already open or its rule is too low", async () => {
+      await addTul();
+      const rens = await addCatalog("Rens");
+      await invite(adminA.phoneNumber);
+      const count = links.rows.length;
+      await expect(inviteTo(adminA, {vendor: rens, rule: none}, {vendor: await catalog(), rule: none})).rejects.toMatchObject({code: "ALREADY_INVITED"});
+      const tooLow: PriceRule = {type: "amount", direction: "discount", amounts: {TRY: 15}};
+      await expect(inviteTo(adminB, {vendor: rens, rule: tooLow}, {vendor: await catalog(), rule: tooLow})).rejects.toMatchObject({code: "RULE_PRICE_TOO_LOW"});
+      expect(links.rows).toHaveLength(count);
+    });
+
+    it("deletes a catalog, keeps the dealer's products at their last price, and never deletes the last one", async () => {
+      await addTul();
+      const rens = await addCatalog("Rens");
+      const {_id} = await inviteTo(adminA, {vendor: rens, rule: plusTwo});
+      await service.acceptInvite(adminA, _id);
+      await service.approveDealer(rens, _id);
+      await inviteTo(adminB, {vendor: rens, rule: none});
+      await settled();
+
+      await service.deleteCatalog(seller, String(rens._id));
+      expect((await catalogs()).map((v) => v.name)).toEqual(["Örnek Kumaş"]);
+      expect(vendors.in(dealerA)[0]).toMatchObject({name: "Rens", supplierLink: "ended"});
+      expect(pricesIn(dealerA)).toEqual([22]);
+      expect(await service.listInvites(adminB)).toEqual([]);
+      expect(vendors.in(supplierId).map((v) => v.name)).toEqual(["Örnek Kumaş"]);
+      expect(pricesIn(supplierId)).toEqual([10]);
+      expect(products.in()).toHaveLength(1);
+      await expect(service.deleteCatalog(seller, String((await catalog())._id))).rejects.toMatchObject({code: "LAST_CATALOG"});
+    });
+
+    it("closes every catalog when supplier is turned off and reopens them all", async () => {
+      await addCatalog("Rens");
+      await settled();
+      await service.setSupplier(supplierId, false);
+      expect(links.rows.filter((l) => l.status === "active")).toEqual([]);
+      await service.setSupplier(supplierId, true);
+      await settled();
+      expect(vendors.in(supplierId).map((v) => v.supplierLink)).toEqual(["own", "own"]);
+    });
   });
 });
 

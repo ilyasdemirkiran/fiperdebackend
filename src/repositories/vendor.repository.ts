@@ -122,9 +122,9 @@ export class VendorRepository {
     return new Set(docs.map((doc) => String(doc._id)));
   }
 
-  /** Tedarikçi firmanın kataloğu (master) */
-  async findByOwnerCompanyId(ownerCompanyId: string): Promise<Vendor | null> {
-    return await this.getCollection().findOne({ ownerCompanyId });
+  /** Tedarikçi firmanın katalogları (master); ilk açılan başta */
+  async findAllByOwnerCompanyId(ownerCompanyId: string): Promise<Vendor[]> {
+    return await this.getCollection().find({ ownerCompanyId }).sort({ _id: 1 }).toArray();
   }
 
   /** Master tedarikçinin kopyalandığı firmalar listesine ekler / çıkarır. */

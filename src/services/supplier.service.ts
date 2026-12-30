@@ -18,6 +18,7 @@ import {VendorRepository} from "@/repositories/vendor.repository";
 import {applyPriceRule, productsBelowZero} from "@/services/supplier-price";
 import {type PhotoSize, ProductPhotoService} from "@/services/product-photo.service";
 import {findMergeCandidate, SupplierSyncService} from "@/services/supplier-sync.service";
+import {sameVendorName} from "@/services/vendor-sync";
 import type {Company} from "@/types/company/company";
 import {normalizePhoneNumber} from "@/types/phone_number";
 import type {PriceRule, SupplierLink} from "@/types/supplier/supplier_link";
@@ -45,6 +46,10 @@ export interface DealerRow {
   status: "pending" | "awaiting_approval" | "active" | "ended";
   rule: PriceRule;
   syncFailed: boolean;
+  catalogId: string;
+  catalogName: string;
+  /** Aynı perdecinin farklı kataloglara ait satırlarında aynıdır */
+  dealerId: string;
 }
 
 /** Perdecinin gördüğü davet. Fark yazılmaz. */
@@ -58,11 +63,14 @@ export interface SupplierInvite {
 
 const VISIBLE_STATUSES: SupplierLink["status"][] = [...OPEN_LINK_STATUSES, "ended"];
 
+/** Bir tedarikçinin en fazla katalog sayısı */
+const MAX_CATALOGS = 20;
 /** Liste fiyatının üst sınırı */
 export const MAX_LIST_PRICE = 1_000_000_000;
 const toCents = (price: number) => Math.round(price * 100);
 
 const notFound = () => new AppError(404, "Not found", "SUPPLIER_RECORD_NOT_FOUND");
+const alreadyInvited = () => new AppError(400, "This number is already invited", "ALREADY_INVITED");
 const inviteClosed = () => new AppError(400, "Invite is no longer valid", "INVITE_NOT_PENDING");
 
 /** Tedarikçi firma ile perdeciler: katalog, davet, onay, fiyat farkı ve bağlantının bitmesi. */
@@ -83,13 +91,14 @@ export class SupplierService {
   /**
    * `catalogOnly` gönderilmezse görünüm değişmez; tedarikçilik kapanınca kalkar.
    * `catalogName` perdecilerin gördüğü addır; gönderilmezse yeni katalog firma adını alır, var olanın adı değişmez.
+   * Birden çok kataloğu olan firma yeniden tedarikçi yapılınca hepsi açılır, ad ilk kataloğa yazılır.
    */
   async setSupplier(companyId: string, isSupplier: boolean, catalogOnly?: boolean, catalogName?: string): Promise<Company> {
     const company = await this.companies.findById(companyId);
     if (!company) throw new AppError(404, "Company not found", "COMPANY_NOT_FOUND");
     if (isSupplier && company.isDemo) throw new AppError(400, "Demo company cannot be a supplier", "DEMO_COMPANY");
 
-    if (isSupplier) await this.openCatalog(companyId, company.name, catalogName);
+    if (isSupplier) await this.openCatalogs(companyId, company.name, catalogName);
     const updated = await this.companies.update(
       companyId,
       {isSupplier, ...(isSupplier && catalogOnly !== undefined && {catalogOnly})},
@@ -102,25 +111,38 @@ export class SupplierService {
     return updated!;
   }
 
-  /** Katalog bir kez açılır; tedarikçinin kendi firması da liste fiyatlı bir kopya alır (kendi teklifleri için) */
-  private async openCatalog(companyId: string, companyName: string, catalogName?: string): Promise<void> {
-    const existing = await this.vendors.findByOwnerCompanyId(companyId);
-    const name = catalogName ?? existing?.name ?? companyName;
-    const vendor =
-      existing ??
-      (await this.vendors.create({name, ownerCompanyId: companyId, copiedToCompanyIds: [], createdAt: Timestamp.now()}));
-    const vendorId = vendor._id!.toString();
-    if (vendor.name !== name) {
-      await this.vendors.setFields(vendorId, {name}, []);
-      await this.sync.requestVendorSync(vendorId);
+  /** İlk katalog bir kez açılır; tedarikçilik yeniden açılınca var olan kataloglar geri gelir */
+  private async openCatalogs(companyId: string, companyName: string, catalogName?: string): Promise<void> {
+    const existing = await this.vendors.findAllByOwnerCompanyId(companyId);
+    const first = existing[0];
+    if (!first) {
+      await this.openCatalog(companyId, catalogName ?? companyName);
+      return;
     }
+    if (catalogName && catalogName !== first.name) {
+      this.assertNameIsFree(existing, catalogName, first);
+      await this.vendors.setFields(first._id!.toString(), {name: catalogName}, []);
+      await this.sync.requestVendorSync(first._id!.toString());
+    }
+    for (const vendor of existing) await this.linkOwnCompany(companyId, vendor);
+  }
+
+  private async openCatalog(companyId: string, name: string): Promise<Vendor> {
+    const vendor = await this.vendors.create({name, ownerCompanyId: companyId, copiedToCompanyIds: [], createdAt: Timestamp.now()});
+    await this.linkOwnCompany(companyId, vendor);
+    return vendor;
+  }
+
+  /** Tedarikçinin kendi firması da kataloğun liste fiyatlı bir kopyasını alır (kendi teklifleri için) */
+  private async linkOwnCompany(companyId: string, vendor: Vendor): Promise<void> {
+    const vendorId = vendor._id!.toString();
     try {
       const own = await this.links.create({
         vendorId,
         supplierCompanyId: companyId,
         dealerCompanyId: companyId,
         invitedPhone: "",
-        dealerLabel: name,
+        dealerLabel: vendor.name,
         status: "active",
         rule: {type: "none"},
         own: true,
@@ -134,11 +156,11 @@ export class SupplierService {
   }
 
   private async closeAllLinks(supplierCompanyId: string): Promise<void> {
-    const vendor = await this.vendors.findByOwnerCompanyId(supplierCompanyId);
-    if (!vendor) return;
-    for (const link of await this.links.findByVendorId(vendor._id!.toString(), OPEN_LINK_STATUSES)) {
-      await this.closeLink(link);
-    }
+    for (const vendor of await this.vendors.findAllByOwnerCompanyId(supplierCompanyId)) await this.closeCatalogLinks(vendor);
+  }
+
+  private async closeCatalogLinks(vendor: Vendor): Promise<void> {
+    for (const link of await this.links.findByVendorId(vendor._id!.toString(), OPEN_LINK_STATUSES)) await this.closeLink(link);
   }
 
   /** Açık bağlantıyı durumuna göre kapatır: bağlıysa biter, davetse iptal olur */
@@ -150,11 +172,11 @@ export class SupplierService {
     if (await this.links.changeStatus(link._id, link.status, "cancelled")) await this.notifyInvitee(link);
   }
 
-  /** Bağlı perdeci sayısı (kendi kopyası hariç) */
+  /** Bağlı perdeci sayısı (kendi kopyası hariç); birden çok kataloğa bağlı perdeci bir sayılır */
   async countActiveDealers(supplierCompanyId: string): Promise<number> {
-    const vendor = await this.vendors.findByOwnerCompanyId(supplierCompanyId);
-    if (!vendor) return 0;
-    return (await this.dealerLinks(vendor, ["active"])).length;
+    const catalogs = await this.vendors.findAllByOwnerCompanyId(supplierCompanyId);
+    const links = await Promise.all(catalogs.map((vendor) => this.dealerLinks(vendor, ["active"])));
+    return new Set(links.flat().map((link) => link.dealerCompanyId)).size;
   }
 
   /** Firma silinmeden önce: perdeciyse bağlantıları biter; tedarikçiyse kataloğu da silinir */
@@ -164,32 +186,90 @@ export class SupplierService {
       else await this.links.changeStatus(link._id, "awaiting_approval", "ended");
       await this.companies.bumpCatalogVersion(link.supplierCompanyId);
     }
-    const vendor = await this.vendors.findByOwnerCompanyId(companyId);
-    if (!vendor) return;
-    await this.closeAllLinks(companyId);
-    const vendorId = vendor._id!.toString();
-    await this.vendors.delete(vendorId);
-    await this.products.deleteByVendorId(vendorId);
-    await this.documents.deleteByVendorId(vendorId);
+    for (const vendor of await this.vendors.findAllByOwnerCompanyId(companyId)) {
+      await this.closeCatalogLinks(vendor);
+      await this.deleteVendorData(vendor._id!.toString());
+    }
+  }
+
+  private async deleteVendorData(vendorId: string, companyId?: string): Promise<void> {
+    await this.vendors.delete(vendorId, companyId);
+    await this.products.deleteByVendorId(vendorId, companyId);
+    await this.documents.deleteByVendorId(vendorId, companyId);
   }
 
   // ========== KATALOĞUM ==========
 
-  /** Tedarikçi uçlarının kapısı: tedarikçi firmanın yöneticisi değilse 403 */
-  async requireCatalog(user: FIUser): Promise<Vendor> {
+  /** Tedarikçi uçlarının kapısı: tedarikçi firmanın yöneticisi değilse 403. İlk açılan katalog başta. */
+  async requireCatalogs(user: FIUser): Promise<Vendor[]> {
     const company = user.companyId && isAdmin(user.role) ? await this.companies.findById(user.companyId) : null;
     if (!company?.isSupplier) throw new AppError(403, "Only supplier admins can do this", "SUPPLIER_ONLY");
-    const vendor = await this.vendors.findByOwnerCompanyId(user.companyId!);
+    const catalogs = await this.vendors.findAllByOwnerCompanyId(user.companyId!);
+    if (catalogs.length === 0) throw notFound();
+    return catalogs;
+  }
+
+  /** Kimlik gönderilmezse (eski uygulama) ilk katalog; başkasının kataloğu 404 */
+  pickCatalog(catalogs: Vendor[], catalogId?: string): Vendor {
+    const vendor = catalogId ? catalogs.find((item) => String(item._id) === catalogId) : catalogs[0];
     if (!vendor) throw notFound();
     return vendor;
   }
 
-  async getCatalog(vendor: Vendor) {
+  async catalogOfProduct(catalogs: Vendor[], productId: string): Promise<Vendor> {
+    const product = ObjectId.isValid(productId) ? await this.products.findById(productId) : null;
+    if (!product?.vendorId) throw notFound();
+    return this.pickCatalog(catalogs, String(product.vendorId));
+  }
+
+  async catalogOfLink(catalogs: Vendor[], linkId: string): Promise<Vendor> {
+    const link = ObjectId.isValid(linkId) ? await this.links.findById(linkId) : null;
+    if (!link) throw notFound();
+    return this.pickCatalog(catalogs, link.vendorId);
+  }
+
+  private assertNameIsFree(catalogs: Vendor[], name: string, except?: Vendor): void {
+    if (catalogs.some((vendor) => vendor !== except && sameVendorName(vendor.name, name))) {
+      throw new AppError(409, "You already have a catalog with this name", "CATALOG_NAME_TAKEN");
+    }
+  }
+
+  async createCatalog(user: FIUser, name: string): Promise<{_id: string; name: string}> {
+    return await runExclusive(`catalogs:${user.companyId}`, async () => {
+      const catalogs = await this.requireCatalogs(user);
+      if (catalogs.length >= MAX_CATALOGS) throw new AppError(400, "Too many catalogs", "TOO_MANY_CATALOGS");
+      this.assertNameIsFree(catalogs, name);
+      const vendor = await this.openCatalog(user.companyId!, name);
+      return {_id: String(vendor._id), name: vendor.name};
+    });
+  }
+
+  /**
+   * Kataloğu ürünleriyle siler, son katalog silinmez. Bağlı perdecilerde ürünler son fiyatlarıyla kalır;
+   * tedarikçinin kendi firmasındaki kopya da kalkar.
+   */
+  async deleteCatalog(user: FIUser, catalogId: string): Promise<void> {
+    await runExclusive(`catalogs:${user.companyId}`, async () => {
+      const catalogs = await this.requireCatalogs(user);
+      const vendor = this.pickCatalog(catalogs, catalogId);
+      if (catalogs.length === 1) throw new AppError(400, "The last catalog cannot be deleted", "LAST_CATALOG");
+      const companyId = user.companyId!;
+      await this.closeCatalogLinks(vendor);
+      const own = await this.vendors.findBySourceVendorId(catalogId, companyId);
+      if (own) await this.deleteVendorData(own._id!.toString(), companyId);
+      await this.deleteVendorData(catalogId);
+      await this.companies.bumpCatalogVersion(companyId);
+      logger.info("Supplier catalog deleted", {companyId, catalogId});
+    });
+  }
+
+  async getCatalog(vendor: Vendor, catalogs: Vendor[]) {
     const vendorId = vendor._id!.toString();
     const [products, dealers] = await Promise.all([this.products.findByVendorId(vendorId), this.dealerLinks(vendor, ["active"])]);
     const photos = await this.photos.listByProduct(undefined, products.map((product) => String(product._id)));
     const {_id, name, phone, city, district, address, description} = vendor;
     return {
+      catalogs: catalogs.map((catalog) => ({_id: String(catalog._id), name: catalog.name})),
       info: {_id: String(_id), name, phone, city, district, address, description},
       products: products.map((product) => {
         const photoIds = photos.get(String(product._id));
@@ -199,7 +279,8 @@ export class SupplierService {
     };
   }
 
-  async updateInfo(vendor: Vendor, info: CatalogInfo): Promise<void> {
+  async updateInfo(vendor: Vendor, info: CatalogInfo, catalogs: Vendor[]): Promise<void> {
+    this.assertNameIsFree(catalogs, info.name, vendor);
     const vendorId = vendor._id!.toString();
     const set: Partial<Vendor> = {};
     const unset: string[] = [];
@@ -215,7 +296,7 @@ export class SupplierService {
   async getProductDetail(vendor: Vendor, productId: string) {
     const product = await this.findOwnProduct(vendor, productId);
     const [photos, dealers] = await Promise.all([this.photos.list({productId}), this.dealerLinks(vendor, ["active"])]);
-    return {product: {...toCatalogProduct(product), qrId: productId, photos}, activeDealerCount: dealers.length};
+    return {product: {...toCatalogProduct(product), qrId: productId, photos}, activeDealerCount: dealers.length, catalogId: String(vendor._id)};
   }
 
   /** Karekoddaki ürün kullanıcının yönettiği katalogdaysa kimliği */
@@ -223,8 +304,8 @@ export class SupplierService {
     if (!ObjectId.isValid(qrId) || !isAdmin(user.role)) return undefined;
     const [company, product] = await Promise.all([this.companies.findById(user.companyId!), this.products.findById(qrId)]);
     if (!company?.isSupplier || !product?.vendorId) return undefined;
-    const vendor = await this.vendors.findByOwnerCompanyId(user.companyId!);
-    return vendor && String(vendor._id) === String(product.vendorId) ? qrId : undefined;
+    const catalogs = await this.vendors.findAllByOwnerCompanyId(user.companyId!);
+    return catalogs.some((vendor) => String(vendor._id) === String(product.vendorId)) ? qrId : undefined;
   }
 
   async addPhoto(vendor: Vendor, productId: string, file: unknown): Promise<string> {
@@ -368,53 +449,73 @@ export class SupplierService {
     return link;
   }
 
-  async listDealers(vendor: Vendor): Promise<DealerRow[]> {
-    const all = await this.dealerLinks(vendor, VISIBLE_STATUSES);
-    // Yeniden davet edilen perdecinin biten eski satırı gösterilmez
-    const links = all.filter(
-      (link, index) =>
-        link.status !== "ended" ||
-        !all.some(
-          (other, otherIndex) =>
-            other !== link &&
-            (other.status !== "ended" || otherIndex > index) &&
-            (other.invitedPhone === link.invitedPhone || (!!link.dealerCompanyId && other.dealerCompanyId === link.dealerCompanyId))
-        )
-    );
+  /** Bütün katalogların perdecileri; aynı perdecinin satırları aynı `dealerId`'yi taşır */
+  async listDealers(catalogs: Vendor[]): Promise<DealerRow[]> {
+    const catalogNames = new Map(catalogs.map((vendor) => [String(vendor._id), vendor.name]));
+    const links = (await Promise.all(catalogs.map((vendor) => this.visibleLinks(vendor)))).flat();
     const companyIds = [...new Set(links.map((link) => link.dealerCompanyId).filter((id): id is string => !!id))];
     const companies = companyIds.length > 0 ? await this.companies.findByIds(companyIds) : [];
     const names = new Map(companies.map((company) => [company._id.toHexString(), company.name]));
-    return links.map((link) => toDealerRow(link, link.dealerCompanyId ? names.get(link.dealerCompanyId) : undefined));
+    return groupByDealer(links).flatMap((group) => {
+      const dealerId = group.map((link) => link._id.toHexString()).sort()[0]!;
+      return group.map((link) =>
+        toDealerRow(link, catalogNames.get(link.vendorId)!, dealerId, link.dealerCompanyId ? names.get(link.dealerCompanyId) : undefined)
+      );
+    });
   }
 
-  /** Yanıt, numara kayıtlı olsa da olmasa da aynıdır: Fi-Perde kullandığı tedarikçiye belli edilmez */
-  async inviteDealer(vendor: Vendor, input: {phone: string; label: string; rule: PriceRule}): Promise<DealerRow> {
+  /** Yeniden davet edilen perdecinin biten eski satırı gösterilmez */
+  private async visibleLinks(vendor: Vendor): Promise<StoredSupplierLink[]> {
+    const all = await this.dealerLinks(vendor, VISIBLE_STATUSES);
+    return all.filter(
+      (link, index) =>
+        link.status !== "ended" ||
+        !all.some(
+          (other, otherIndex) => other !== link && (other.status !== "ended" || otherIndex > index) && isSameDealer(other, link)
+        )
+    );
+  }
+
+  /**
+   * Perdeciyi bir ya da birden çok kataloğa davet eder; her katalog ayrı davettir, perdeci aynı firmanın olduğunu görmez.
+   * Yanıt, numara kayıtlı olsa da olmasa da aynıdır: Fi-Perde kullandığı tedarikçiye belli edilmez.
+   */
+  async inviteDealer(input: {phone: string; label: string; catalogs: {vendor: Vendor; rule: PriceRule}[]}): Promise<DealerRow> {
     const phone = normalizePhoneNumber(input.phone);
     if (!phone) throw new AppError(400, "Invalid phone number", "INVALID_PHONE_NUMBER");
     const user = await this.users.findByPhoneNumber(phone);
-    if (user?.companyId && user.companyId === vendor.ownerCompanyId) {
+    if (user?.companyId && user.companyId === input.catalogs[0]!.vendor.ownerCompanyId) {
       throw new AppError(400, "Cannot invite your own company", "OWN_COMPANY");
     }
-    await this.assertRuleKeepsPricesPositive(vendor, input.rule);
-
-    const vendorId = vendor._id!.toString();
-    try {
-      const link = await this.links.create({
-        vendorId,
-        supplierCompanyId: vendor.ownerCompanyId!,
-        invitedPhone: phone,
-        dealerLabel: input.label,
-        status: "pending",
-        rule: input.rule,
-        openPhoneKey: phoneKey(vendorId, phone),
-        createdAt: Timestamp.now(),
-      });
-      if (user?.companyId) await this.companies.bumpCatalogVersion(user.companyId);
-      return toDealerRow(link);
-    } catch (error) {
-      if (isDuplicateKeyError(error)) throw new AppError(400, "This number is already invited", "ALREADY_INVITED");
-      throw error;
+    // Önce hepsi denetlenir: biri geçersizse hiçbir davet oluşmaz
+    for (const {vendor, rule} of input.catalogs) {
+      await this.assertRuleKeepsPricesPositive(vendor, rule);
+      const open = await this.dealerLinks(vendor, OPEN_LINK_STATUSES);
+      if (open.some((link) => link.invitedPhone === phone)) throw alreadyInvited();
     }
+
+    const rows: DealerRow[] = [];
+    for (const {vendor, rule} of input.catalogs) {
+      const vendorId = vendor._id!.toString();
+      try {
+        const link = await this.links.create({
+          vendorId,
+          supplierCompanyId: vendor.ownerCompanyId!,
+          invitedPhone: phone,
+          dealerLabel: input.label,
+          status: "pending",
+          rule,
+          openPhoneKey: phoneKey(vendorId, phone),
+          createdAt: Timestamp.now(),
+        });
+        rows.push(toDealerRow(link, vendor.name, link._id.toHexString()));
+      } catch (error) {
+        if (!isDuplicateKeyError(error)) throw error; // aynı anda gelen ikinci istek bu davetleri açtı
+      }
+    }
+    if (rows.length === 0) throw alreadyInvited();
+    if (user?.companyId) await this.companies.bumpCatalogVersion(user.companyId);
+    return rows[0]!;
   }
 
   private async assertRuleKeepsPricesPositive(vendor: Vendor, rule: PriceRule): Promise<void> {
@@ -431,16 +532,31 @@ export class SupplierService {
     await this.sync.requestLinkSync(link);
   }
 
+  /** Perdeci bir kez onaylanır: onay bekleyen öbür katalogları da bağlanır */
   async approveDealer(vendor: Vendor, linkId: string): Promise<void> {
     const link = await this.findOwnLink(vendor, linkId);
     if (!(await this.links.changeStatus(link._id, "awaiting_approval", "active"))) throw inviteClosed();
     await this.sync.requestLinkSync(link);
+    for (const other of await this.otherCatalogLinks(link, "awaiting_approval")) {
+      if (await this.links.changeStatus(other._id, "awaiting_approval", "active")) await this.sync.requestLinkSync(other);
+    }
   }
 
   async rejectDealer(vendor: Vendor, linkId: string): Promise<void> {
     const link = await this.findOwnLink(vendor, linkId);
     if (!(await this.links.changeStatus(link._id, "awaiting_approval", "rejected"))) throw inviteClosed();
+    for (const other of await this.otherCatalogLinks(link, "awaiting_approval")) {
+      await this.links.changeStatus(other._id, "awaiting_approval", "rejected");
+    }
     await this.notifyInvitee(link);
+  }
+
+  /** Aynı perdecinin, aynı tedarikçinin öbür kataloglarıyla bağlantıları */
+  private async otherCatalogLinks(link: StoredSupplierLink, status: "awaiting_approval" | "active"): Promise<StoredSupplierLink[]> {
+    if (!link.dealerCompanyId) return [];
+    return (await this.links.findByDealer(link.dealerCompanyId, [status])).filter(
+      (other) => !other.own && other.supplierCompanyId === link.supplierCompanyId && other.vendorId !== link.vendorId
+    );
   }
 
   async cancelInvite(vendor: Vendor, linkId: string): Promise<void> {
@@ -508,7 +624,8 @@ export class SupplierService {
     return {link, companyId: user.companyId};
   }
 
-  async acceptInvite(user: FIUser, linkId: string, sameName?: "merge" | "separate"): Promise<void> {
+  /** Perdeci tedarikçinin başka kataloğuna zaten bağlıysa yeniden onay istenmez, hemen bağlanır (`connected`) */
+  async acceptInvite(user: FIUser, linkId: string, sameName?: "merge" | "separate"): Promise<{connected: boolean}> {
     const {link, companyId} = await this.findInvite(user, linkId);
     if (link.status !== "pending" || link.dealerRejectedAt) throw inviteClosed();
     if (link.supplierCompanyId === companyId) throw new AppError(400, "Cannot connect to your own catalog", "OWN_COMPANY");
@@ -530,7 +647,11 @@ export class SupplierService {
       if (isDuplicateKeyError(error)) throw new AppError(400, "Already connected to this supplier", "ALREADY_CONNECTED");
       throw error;
     }
+    const isApproved = (await this.otherCatalogLinks({...link, dealerCompanyId: companyId}, "active")).length > 0;
+    const connected = isApproved && (await this.links.changeStatus(link._id, "awaiting_approval", "active"));
+    if (connected) await this.sync.requestLinkSync(link);
     await this.companies.bumpCatalogVersion(link.supplierCompanyId);
+    return {connected};
   }
 
   async rejectInvite(user: FIUser, linkId: string): Promise<void> {
@@ -586,7 +707,20 @@ const toCatalogProduct = ({_id, name, code, price, currency, description, catego
   categoryId,
 });
 
-const toDealerRow = (link: StoredSupplierLink, companyName?: string): DealerRow => ({
+/** Aynı numara ya da kabul etmiş aynı firma */
+const isSameDealer = (a: SupplierLink, b: SupplierLink): boolean =>
+  a.invitedPhone === b.invitedPhone || (!!a.dealerCompanyId && a.dealerCompanyId === b.dealerCompanyId);
+
+function groupByDealer(links: StoredSupplierLink[]): StoredSupplierLink[][] {
+  let groups: StoredSupplierLink[][] = [];
+  for (const link of links) {
+    const matching = groups.filter((group) => group.some((other) => isSameDealer(other, link)));
+    groups = [...groups.filter((group) => !matching.includes(group)), [...matching.flat(), link]];
+  }
+  return groups;
+}
+
+const toDealerRow = (link: StoredSupplierLink, catalogName: string, dealerId: string, companyName?: string): DealerRow => ({
   _id: link._id.toHexString(),
   label: link.dealerLabel,
   phone: link.invitedPhone,
@@ -594,4 +728,7 @@ const toDealerRow = (link: StoredSupplierLink, companyName?: string): DealerRow 
   status: link.status as DealerRow["status"],
   rule: link.rule,
   syncFailed: link.status === "active" && link.syncStatus === "failed",
+  catalogId: link.vendorId,
+  catalogName,
+  dealerId,
 });

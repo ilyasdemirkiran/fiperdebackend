@@ -1,4 +1,4 @@
-import {Hono} from "hono";
+import {type Context, Hono} from "hono";
 import {createMiddleware} from "hono/factory";
 import {z} from "zod";
 import {authMiddleware, requireCompany} from "@/middleware/auth";
@@ -13,11 +13,11 @@ import {vendorInputSchema, type Vendor} from "@/types/vendor/vendor";
 import {successResponse} from "@/utils/response";
 import {toResponse} from "@/utils/response-transformer";
 
-type SupplierEnv = {Variables: {user: FIUser; catalog: Vendor}};
+type SupplierEnv = {Variables: {user: FIUser; catalogs: Vendor[]}};
 
 const service = new SupplierService();
 
-/** Tedarikçi firmanın kendi kataloğu ve perdecileri (yalnızca tedarikçi firmanın yöneticisi) */
+/** Tedarikçi firmanın kendi katalogları ve perdecileri (yalnızca tedarikçi firmanın yöneticisi) */
 export const supplierRoutes = new Hono<SupplierEnv>();
 
 supplierRoutes.use(
@@ -25,10 +25,16 @@ supplierRoutes.use(
   authMiddleware,
   requireCompany,
   createMiddleware<SupplierEnv>(async (c, next) => {
-    c.set("catalog", await service.requireCatalog(c.get("user")));
+    c.set("catalogs", await service.requireCatalogs(c.get("user")));
     await next();
   })
 );
+
+type SupplierContext = Context<SupplierEnv>;
+/** `?catalog=<id>`; yoksa ilk katalog */
+const pickedCatalog = (c: SupplierContext) => service.pickCatalog(c.get("catalogs"), c.req.query("catalog"));
+const catalogOfProduct = (c: SupplierContext, productId = c.req.param("id")!) => service.catalogOfProduct(c.get("catalogs"), productId);
+const catalogOfLink = (c: SupplierContext) => service.catalogOfLink(c.get("catalogs"), c.req.param("id")!);
 
 /** Liste fiyatı kuruşa yuvarlanır; bir kuruşun altı reddedilir */
 const catalogProductSchema = createProductSchema
@@ -49,74 +55,98 @@ const adjustPricesSchema = z.object({
 const inviteSchema = z.object({
   phone: phoneNumberSchema,
   label: z.string().trim().min(2).max(100),
-  rule: priceRuleSchema,
+  /** Katalog seçimini bilmeyen eski uygulama yalnızca `rule` gönderir: ilk kataloğa davet eder */
+  rule: priceRuleSchema.optional(),
+  catalogs: z
+    .array(z.object({catalogId: z.string(), rule: priceRuleSchema}))
+    .min(1)
+    .max(50)
+    .refine((items) => new Set(items.map((item) => item.catalogId)).size === items.length, "Katalog bir kez seçilebilir")
+    .optional(),
+}).refine((input) => input.rule || input.catalogs, "Fiyat farkı gerekli");
+
+const newCatalogSchema = z.object({name: z.string().trim().min(2).max(100)});
+
+supplierRoutes.post("/catalogs", async (c) => {
+  const {name} = newCatalogSchema.parse(await c.req.json());
+  return c.json(successResponse(await service.createCatalog(c.get("user"), name)), 201);
 });
 
-supplierRoutes.get("/catalog", async (c) => c.json(successResponse(await service.getCatalog(c.get("catalog")))));
+supplierRoutes.delete("/catalogs/:id", async (c) => {
+  await service.deleteCatalog(c.get("user"), c.req.param("id"));
+  return c.json(successResponse({}));
+});
+
+supplierRoutes.get("/catalog", async (c) => c.json(successResponse(await service.getCatalog(pickedCatalog(c), c.get("catalogs")))));
 
 supplierRoutes.put("/catalog", async (c) => {
-  await service.updateInfo(c.get("catalog"), vendorInputSchema.parse(await c.req.json()));
+  await service.updateInfo(pickedCatalog(c), vendorInputSchema.parse(await c.req.json()), c.get("catalogs"));
   return c.json(successResponse({}));
 });
 
 supplierRoutes.post("/products", async (c) => {
-  await service.addProducts(c.get("catalog"), [catalogProductSchema.parse(await c.req.json())]);
+  await service.addProducts(pickedCatalog(c), [catalogProductSchema.parse(await c.req.json())]);
   return c.json(successResponse({}), 201);
 });
 
 supplierRoutes.post("/products/bulk", async (c) => {
   const {products} = bulkSchema.parse(await c.req.json());
-  return c.json(successResponse({productCount: await service.addProducts(c.get("catalog"), products)}), 201);
+  return c.json(successResponse({productCount: await service.addProducts(pickedCatalog(c), products)}), 201);
 });
 
 supplierRoutes.post("/products/group", async (c) => {
   const {assignments} = assignCatalogCategoriesSchema.parse(await c.req.json());
-  return c.json(successResponse({updated: await service.assignCategories(c.get("catalog"), assignments)}));
+  const catalog = await catalogOfProduct(c, assignments[0]?.productIds[0]);
+  return c.json(successResponse({updated: await service.assignCategories(catalog, assignments)}));
 });
 
 supplierRoutes.post("/products/adjust-prices", async (c) => {
   const {products, rule} = adjustPricesSchema.parse(await c.req.json());
-  return c.json(successResponse({updated: await service.adjustPrices(c.get("catalog"), products, rule)}));
+  const catalog = await catalogOfProduct(c, products[0]!._id);
+  return c.json(successResponse({updated: await service.adjustPrices(catalog, products, rule)}));
 });
 
 supplierRoutes.get("/products/:id", async (c) =>
-  c.json(successResponse(toResponse(await service.getProductDetail(c.get("catalog"), c.req.param("id")))))
+  c.json(successResponse(toResponse(await service.getProductDetail(await catalogOfProduct(c), c.req.param("id")))))
 );
 
 supplierRoutes.post("/products/:id/photos", async (c) => {
   const file = (await c.req.formData()).get("file");
-  return c.json(successResponse({id: await service.addPhoto(c.get("catalog"), c.req.param("id"), file)}), 201);
+  return c.json(successResponse({id: await service.addPhoto(await catalogOfProduct(c), c.req.param("id"), file)}), 201);
 });
 
 supplierRoutes.get("/products/:id/photos/:photoId", async (c) =>
-  photoResponse(await service.readPhoto(c.get("catalog"), c.req.param("id"), c.req.param("photoId"), photoSize(c.req.query("size"))))
+  photoResponse(await service.readPhoto(await catalogOfProduct(c), c.req.param("id"), c.req.param("photoId"), photoSize(c.req.query("size"))))
 );
 
 supplierRoutes.delete("/products/:id/photos/:photoId", async (c) => {
-  await service.deletePhoto(c.get("catalog"), c.req.param("id"), c.req.param("photoId"));
+  await service.deletePhoto(await catalogOfProduct(c), c.req.param("id"), c.req.param("photoId"));
   return c.json(successResponse({}));
 });
 
 supplierRoutes.put("/products/:id", async (c) => {
-  await service.updateProduct(c.get("catalog"), c.req.param("id"), catalogProductSchema.parse(await c.req.json()));
+  await service.updateProduct(await catalogOfProduct(c), c.req.param("id"), catalogProductSchema.parse(await c.req.json()));
   return c.json(successResponse({}));
 });
 
 supplierRoutes.delete("/products/:id", async (c) => {
-  await service.deleteProduct(c.get("catalog"), c.req.param("id"));
+  await service.deleteProduct(await catalogOfProduct(c), c.req.param("id"));
   return c.json(successResponse({}));
 });
 
-supplierRoutes.get("/dealers", async (c) => c.json(successResponse(await service.listDealers(c.get("catalog")))));
+supplierRoutes.get("/dealers", async (c) => c.json(successResponse(await service.listDealers(c.get("catalogs")))));
 
 supplierRoutes.post("/dealers", async (c) => {
   const input = inviteSchema.parse(await c.req.json());
-  return c.json(successResponse(await service.inviteDealer(c.get("catalog"), input)), 201);
+  const catalogs = input.catalogs
+    ? input.catalogs.map(({catalogId, rule}) => ({vendor: service.pickCatalog(c.get("catalogs"), catalogId), rule}))
+    : [{vendor: service.pickCatalog(c.get("catalogs")), rule: input.rule!}];
+  return c.json(successResponse(await service.inviteDealer({phone: input.phone, label: input.label, catalogs})), 201);
 });
 
 supplierRoutes.put("/dealers/:id/rule", async (c) => {
   const {rule} = z.object({rule: priceRuleSchema}).parse(await c.req.json());
-  await service.updateRule(c.get("catalog"), c.req.param("id"), rule);
+  await service.updateRule(await catalogOfLink(c), c.req.param("id"), rule);
   return c.json(successResponse({}));
 });
 
@@ -130,7 +160,7 @@ const dealerActions = {
 
 for (const [action, run] of Object.entries(dealerActions)) {
   supplierRoutes.post(`/dealers/:id/${action}`, async (c) => {
-    await run(c.get("catalog"), c.req.param("id")!);
+    await run(await catalogOfLink(c), c.req.param("id")!);
     return c.json(successResponse({}));
   });
 }
@@ -144,8 +174,7 @@ supplierInviteRoutes.get("/", async (c) => c.json(successResponse(await service.
 
 supplierInviteRoutes.post("/:id/accept", async (c) => {
   const {sameName} = z.object({sameName: z.enum(["merge", "separate"]).optional()}).parse(await c.req.json().catch(() => ({})));
-  await service.acceptInvite(c.get("user"), c.req.param("id"), sameName);
-  return c.json(successResponse({}));
+  return c.json(successResponse(await service.acceptInvite(c.get("user"), c.req.param("id"), sameName)));
 });
 
 supplierInviteRoutes.post("/:id/reject", async (c) => {
