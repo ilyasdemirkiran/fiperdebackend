@@ -21,8 +21,9 @@ import { logger, runWithContext } from "@/utils/logger";
 import { successResponse } from "@/utils/response";
 import { authRoutes } from "@/routes/auth.routes";
 import { companyRoutes } from "@/routes/company.routes";
-import { supplierInviteRoutes, supplierRoutes } from "@/routes/supplier.routes";
+import { supplierApplicationRoutes, supplierInviteRoutes, supplierRoutes } from "@/routes/supplier.routes";
 import { SupplierLinkRepository } from "@/repositories/supplier-link.repository";
+import { SupplierApplicationRepository } from "@/repositories/supplier-application.repository";
 import { SupplierSyncService } from "@/services/supplier-sync.service";
 import { vendorPriceRateRoutes } from "@/routes/vendor-price-rate.routes";
 import { publicRoutes } from "@/routes/public.routes";
@@ -124,6 +125,7 @@ app.route("/api/vendor-price-rates", vendorPriceRateRoutes);
 
 app.route("/api/supplier", supplierRoutes);
 app.route("/api/supplier-invites", supplierInviteRoutes);
+app.route("/api/supplier-applications", supplierApplicationRoutes);
 
 app.route("/api/quotes", quoteRoutes);
 
@@ -149,6 +151,7 @@ async function initialize() {
     await connectDatabase();
     await new UserRepository().ensureIndexes();
     await new SupplierLinkRepository().ensureIndexes();
+    await new SupplierApplicationRepository().ensureIndexes();
     await new SupplierSyncService().resumePending();
     currencyService.warmUp();
 

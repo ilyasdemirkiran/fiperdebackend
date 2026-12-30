@@ -13,6 +13,7 @@ import {
   type StoredSupplierLink,
   SupplierLinkRepository,
 } from "@/repositories/supplier-link.repository";
+import {applicationKey, type StoredSupplierApplication, SupplierApplicationRepository} from "@/repositories/supplier-application.repository";
 import {UserRepository} from "@/repositories/user.repository";
 import {VendorDocumentRepository} from "@/repositories/vendor-document.repository";
 import {VendorRepository} from "@/repositories/vendor.repository";
@@ -22,6 +23,8 @@ import {findMergeCandidate, SupplierSyncService} from "@/services/supplier-sync.
 import {sameVendorName} from "@/services/vendor-sync";
 import type {Company} from "@/types/company/company";
 import {normalizePhoneNumber} from "@/types/phone_number";
+import {timestampSchema} from "@/types/timestamp";
+import type {SupplierApplication} from "@/types/supplier/supplier_application";
 import type {PriceRule, SupplierLink} from "@/types/supplier/supplier_link";
 import {type FIUser, isAdmin} from "@/types/user/fi_user";
 import type {Product} from "@/types/vendor/product/product";
@@ -62,6 +65,26 @@ export interface SupplierInvite {
   hasSameNameVendor: boolean;
 }
 
+/** Tedarikçinin gördüğü başvuru; kabul edilmiş davetteki kadar bilgi taşır */
+export interface DealerApplicationRow {
+  _id: string;
+  companyName: string;
+  phone: string;
+  /** Bu perdeciyle süren davet ve bağlantılar: onay penceresinde işaretli gelir */
+  links: Pick<DealerRow, "catalogId" | "status" | "rule">[];
+}
+
+/** Perdecinin kendi başvurusu. Numaranın tedarikçiye ait olup olmadığı yazılmaz. */
+export interface MyApplicationRow {
+  _id: string;
+  phone: string;
+  status: "pending" | "approved" | "rejected";
+  createdAt: Timestamp;
+}
+
+/** Yanıtlanmış başvuru perdecinin listesinde bu kadar durur */
+const ANSWERED_APPLICATION_MS = 30 * 24 * 60 * 60 * 1000;
+
 const VISIBLE_STATUSES: SupplierLink["status"][] = [...OPEN_LINK_STATUSES, "ended"];
 
 /** Bir tedarikçinin en fazla katalog sayısı */
@@ -72,6 +95,7 @@ const toCents = (price: number) => Math.round(price * 100);
 
 const notFound = () => new AppError(404, "Not found", "SUPPLIER_RECORD_NOT_FOUND");
 const alreadyInvited = () => new AppError(400, "This number is already invited", "ALREADY_INVITED");
+const applicationClosed = () => new AppError(400, "Application is no longer pending", "APPLICATION_NOT_PENDING");
 const inviteClosed = () => new AppError(400, "Invite is no longer valid", "INVITE_NOT_PENDING");
 
 /** Tedarikçi firma ile perdeciler: katalog, davet, onay, fiyat farkı ve bağlantının bitmesi. */
@@ -84,7 +108,8 @@ export class SupplierService {
     private readonly users: UserRepository = new UserRepository(),
     private readonly documents: VendorDocumentRepository = new VendorDocumentRepository(),
     private readonly sync: SupplierSyncService = new SupplierSyncService(),
-    private readonly photos: ProductPhotoService = new ProductPhotoService()
+    private readonly photos: ProductPhotoService = new ProductPhotoService(),
+    private readonly applications: SupplierApplicationRepository = new SupplierApplicationRepository()
   ) {}
 
   // ========== TEDARİKÇİLİK (yönetim paneli) ==========
@@ -186,6 +211,9 @@ export class SupplierService {
       if (link.status === "active") await this.sync.endLink(link);
       else await this.links.changeStatus(link._id, "awaiting_approval", "ended");
       await this.companies.bumpCatalogVersion(link.supplierCompanyId);
+    }
+    for (const application of await this.applications.findByDealer(companyId)) {
+      if (application.status === "pending") await this.applications.close(application._id, "cancelled");
     }
     for (const vendor of await this.vendors.findAllByOwnerCompanyId(companyId)) {
       await this.closeCatalogLinks(vendor);
@@ -542,6 +570,7 @@ export class SupplierService {
     const link = await this.findOwnLink(await this.catalogOfLink(catalogs, linkId), linkId);
     if (!(await this.links.changeStatus(link._id, "awaiting_approval", "active"))) throw inviteClosed();
     await this.sync.requestLinkSync(link);
+    await this.answerApplicationOf(link, "approved");
   }
 
   /**
@@ -576,6 +605,7 @@ export class SupplierService {
 
       const uninvited = selection.filter(({vendor}) => !open.some((other) => other.vendorId === String(vendor._id)));
       if (uninvited.length > 0) await this.inviteDealer({phone: link.invitedPhone, label: link.dealerLabel, catalogs: uninvited});
+      if (isApproval) await this.answerApplicationOf(link, "approved");
       await this.notifyInvitee(link);
     });
   }
@@ -586,6 +616,7 @@ export class SupplierService {
     for (const other of await this.otherCatalogLinks(link, "awaiting_approval")) {
       await this.links.changeStatus(other._id, "awaiting_approval", "rejected");
     }
+    await this.answerApplicationOf(link, "rejected");
     await this.notifyInvitee(link);
   }
 
@@ -615,6 +646,185 @@ export class SupplierService {
   private async notifyInvitee(link: SupplierLink): Promise<void> {
     const companyId = link.dealerCompanyId ?? (await this.users.findByPhoneNumber(link.invitedPhone))?.companyId;
     if (companyId) await this.companies.bumpCatalogVersion(companyId);
+  }
+
+  // ========== PERDECİLERİN BAŞVURULARI ==========
+
+  /** Başvurular tedarikçi firmanın kurucusunun numarasına gelir */
+  private async applicationsTo(supplierCompanyId: string): Promise<StoredSupplierApplication[]> {
+    const company = await this.companies.findById(supplierCompanyId);
+    const founder = company?.creatorUserId ? await this.users.findById(company.creatorUserId) : null;
+    if (!founder) return [];
+    const pending = await this.applications.findPendingBySupplierPhone(founder.phoneNumber);
+    return pending.filter((application) => application.dealerCompanyId !== supplierCompanyId);
+  }
+
+  private async findApplicationTo(catalogs: Vendor[], id: string): Promise<StoredSupplierApplication> {
+    const pending = await this.applicationsTo(catalogs[0]!.ownerCompanyId!);
+    const application = pending.find((item) => item._id.toHexString() === id);
+    // Kapanmış, başkasına ait ve olmayan başvuru ayırt edilmez
+    if (!application) throw applicationClosed();
+    return application;
+  }
+
+  private async openLinksOfApplicant(catalogs: Vendor[], application: StoredSupplierApplication): Promise<StoredSupplierLink[]> {
+    const open = (await Promise.all(catalogs.map((vendor) => this.dealerLinks(vendor, OPEN_LINK_STATUSES)))).flat();
+    const {dealerCompanyId, dealerPhone} = application;
+    // Kabul edilmiş davet kabul eden firmanındır; numara yalnızca yanıtlanmamış daveti eşler
+    return open
+      .filter((link) => (link.dealerCompanyId ? link.dealerCompanyId === dealerCompanyId : link.invitedPhone === dealerPhone))
+      .sort((a, b) => Number(!!b.dealerCompanyId) - Number(!!a.dealerCompanyId));
+  }
+
+  async listApplications(catalogs: Vendor[]): Promise<DealerApplicationRow[]> {
+    const pending = await this.applicationsTo(catalogs[0]!.ownerCompanyId!);
+    if (pending.length === 0) return [];
+    const companies = await this.companies.findByIds(pending.map((application) => application.dealerCompanyId));
+    const names = new Map(companies.map((company) => [company._id.toHexString(), company.name]));
+    return await Promise.all(
+      pending
+        .filter((application) => names.has(application.dealerCompanyId))
+        .map(async (application) => ({
+          _id: application._id.toHexString(),
+          companyName: names.get(application.dealerCompanyId)!,
+          phone: application.dealerPhone,
+          links: (await this.openLinksOfApplicant(catalogs, application)).map((link) => ({
+            catalogId: link.vendorId,
+            status: link.status as DealerRow["status"],
+            rule: link.rule,
+          })),
+        }))
+    );
+  }
+
+  /**
+   * Başvuruyu onaylar: perdeci zaten istediği için seçilen kataloglar davet beklemeden bağlanır. Seçim kesindir,
+   * seçilmeyen katalogdaki davet ya da bağlantı kapanır (bkz. `setDealerCatalogs`).
+   */
+  async approveApplication(catalogs: Vendor[], id: string, selection: CatalogRule[]): Promise<void> {
+    const supplierCompanyId = catalogs[0]!.ownerCompanyId!;
+    await runExclusive(`dealer-catalogs:${supplierCompanyId}`, () =>
+      // Perdecinin iptali de bu sırayı bekler: iptal edilmiş başvuru bağlanmaz
+      runExclusive(`supplier-application:${id}`, async () => {
+        const application = await this.findApplicationTo(catalogs, id);
+        const company = await this.companies.findById(application.dealerCompanyId);
+        if (!company) throw applicationClosed();
+        for (const {vendor, rule} of selection) await this.assertRuleKeepsPricesPositive(vendor, rule);
+
+        const rules = new Map(selection.map(({vendor, rule}) => [String(vendor._id), rule]));
+        const connected = new Set<string>();
+        for (const link of await this.openLinksOfApplicant(catalogs, application)) {
+          const rule = rules.get(link.vendorId);
+          if (!rule || connected.has(link.vendorId)) await this.closeLink(link);
+          else {
+            await this.connectApplicant(link, application, rule);
+            connected.add(link.vendorId);
+          }
+        }
+        for (const {vendor, rule} of selection) {
+          const vendorId = String(vendor._id);
+          if (connected.has(vendorId)) continue;
+          const link = await this.links.create({
+            vendorId,
+            supplierCompanyId,
+            invitedPhone: application.dealerPhone,
+            dealerLabel: company.name,
+            status: "active",
+            rule,
+            ...applicantFields(vendorId, application),
+            createdAt: Timestamp.now(),
+          });
+          await this.sync.requestLinkSync(link);
+        }
+        await this.applications.close(application._id, "approved");
+        await this.companies.bumpCatalogVersion(application.dealerCompanyId);
+      })
+    );
+  }
+
+  /** Süren daveti ya da bekleyen kabulü bağlar; zaten bağlıysa yalnızca fark değişir */
+  private async connectApplicant(link: StoredSupplierLink, application: StoredSupplierApplication, rule: PriceRule): Promise<void> {
+    const isRuleChanged = !isDeepStrictEqual(link.rule, rule);
+    if (isRuleChanged) await this.links.setRule(link._id, rule);
+    if (link.status !== "active") {
+      const fields = link.status === "pending" ? applicantFields(link.vendorId, application) : {};
+      if (!(await this.links.changeStatus(link._id, link.status, "active", fields, ["dealerRejectedAt"]))) throw inviteClosed();
+    }
+    if (isRuleChanged || link.status !== "active") await this.sync.requestLinkSync(link);
+  }
+
+  /** Aynı perdecinin onay bekleyen kabulleri de reddedilir; bağlı katalogları etkilenmez */
+  async rejectApplication(catalogs: Vendor[], id: string): Promise<void> {
+    const application = await this.findApplicationTo(catalogs, id);
+    if (!(await this.applications.close(application._id, "rejected"))) throw applicationClosed();
+    for (const link of await this.openLinksOfApplicant(catalogs, application)) {
+      if (link.status === "awaiting_approval") await this.links.changeStatus(link._id, "awaiting_approval", "rejected");
+    }
+    await this.companies.bumpCatalogVersion(application.dealerCompanyId);
+  }
+
+  /** Perdecinin kabul ettiği davet yanıtlandı: aynı tedarikçiye bekleyen başvurusu da yanıtlanmış sayılır */
+  private async answerApplicationOf(link: StoredSupplierLink, status: "approved" | "rejected"): Promise<void> {
+    for (const application of await this.applicationsTo(link.supplierCompanyId)) {
+      if (application.dealerCompanyId === link.dealerCompanyId) await this.applications.close(application._id, status);
+    }
+  }
+
+  private requireDealerAdmin(user: FIUser): string {
+    if (!user.companyId) throw new AppError(400, "Create a company first", "COMPANY_REQUIRED");
+    if (!isAdmin(user.role)) throw new AppError(403, "Only company admins can do this", "ADMIN_ONLY");
+    return user.companyId;
+  }
+
+  /** Yanıt, numara tedarikçinin olsa da olmasa da aynıdır: kimin tedarikçi olduğu numara denenerek öğrenilemez */
+  async applyToSupplier(user: FIUser, input: {phone: string; sameName?: "merge" | "separate"}): Promise<MyApplicationRow> {
+    const companyId = this.requireDealerAdmin(user);
+    const supplierPhone = normalizePhoneNumber(input.phone);
+    if (!supplierPhone) throw new AppError(400, "Invalid phone number", "INVALID_PHONE_NUMBER");
+    const [company, owner] = await Promise.all([this.companies.findById(companyId), this.users.findByPhoneNumber(supplierPhone)]);
+    if (company?.isDemo) throw new AppError(400, "Demo company cannot be connected", "DEMO_COMPANY");
+    if (owner?.companyId === companyId) throw new AppError(400, "Cannot apply to your own company", "OWN_COMPANY");
+
+    try {
+      const application = await this.applications.create({
+        supplierPhone,
+        dealerCompanyId: companyId,
+        dealerPhone: user.phoneNumber,
+        ...(input.sameName === "merge" && {merge: true}),
+        status: "pending",
+        openKey: applicationKey(companyId, supplierPhone),
+        createdAt: Timestamp.now(),
+      });
+      if (owner?.companyId) await this.companies.bumpCatalogVersion(owner.companyId);
+      return toMyApplication(application);
+    } catch (error) {
+      if (isDuplicateKeyError(error)) throw new AppError(400, "Already applied to this number", "ALREADY_APPLIED");
+      throw error;
+    }
+  }
+
+  /** Numara başına son başvuru; iptal edilenler ve eskiden yanıtlananlar yazılmaz */
+  async listMyApplications(user: FIUser): Promise<MyApplicationRow[]> {
+    const all = await this.applications.findByDealer(this.requireDealerAdmin(user));
+    const seen = new Set<string>();
+    return all
+      .filter(({supplierPhone}) => !seen.has(supplierPhone) && seen.add(supplierPhone))
+      .filter(
+        ({status, updatedAt}) =>
+          status === "pending" || (status !== "cancelled" && Date.now() - timestampSchema.parse(updatedAt).toMillis() < ANSWERED_APPLICATION_MS)
+      )
+      .map(toMyApplication);
+  }
+
+  async cancelApplication(user: FIUser, id: string): Promise<void> {
+    const companyId = this.requireDealerAdmin(user);
+    await runExclusive(`supplier-application:${id}`, async () => {
+      const application = await this.applications.findById(id);
+      if (!application || application.dealerCompanyId !== companyId) throw notFound();
+      if (!(await this.applications.close(application._id, "cancelled"))) throw applicationClosed();
+      const owner = await this.users.findByPhoneNumber(application.supplierPhone);
+      if (owner?.companyId) await this.companies.bumpCatalogVersion(owner.companyId);
+    });
   }
 
   // ========== PERDECİNİN TARAFI ==========
@@ -734,6 +944,20 @@ export class SupplierService {
 /** Aynı adlı kayıt varsa sorulur; daha önce bağlanmış kopya varsa o yeniden bağlanır, sorulmaz */
 const needsMergeChoice = (vendors: Vendor[], masterId: string, name: string): boolean =>
   !vendors.some((vendor) => vendor.sourceVendorId === masterId) && !!findMergeCandidate(vendors, name);
+
+/** Başvuran firmayı bağlantıya yazan alanlar */
+const applicantFields = (vendorId: string, {dealerCompanyId, merge}: SupplierApplication): Partial<SupplierLink> => ({
+  dealerCompanyId,
+  openDealerKey: dealerKey(vendorId, dealerCompanyId),
+  ...(merge && {merge: true}),
+});
+
+const toMyApplication = ({_id, supplierPhone, status, createdAt}: StoredSupplierApplication): MyApplicationRow => ({
+  _id: _id.toHexString(),
+  phone: supplierPhone,
+  status: status as MyApplicationRow["status"],
+  createdAt,
+});
 
 const toCatalogProduct = ({_id, name, code, price, currency, description, categoryId}: Product) => ({
   _id: String(_id),

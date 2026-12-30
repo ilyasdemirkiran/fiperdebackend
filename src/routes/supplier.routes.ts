@@ -69,6 +69,9 @@ const inviteSchema = z.object({
   catalogs: catalogRulesSchema.optional(),
 }).refine((input) => input.rule || input.catalogs, "Fiyat farkı gerekli");
 
+/** Perdecinin aynı adlı tedarikçisi varsa */
+const sameNameSchema = z.enum(["merge", "separate"]).optional();
+
 const newCatalogSchema = z.object({name: z.string().trim().min(2).max(100)});
 
 supplierRoutes.post("/catalogs", async (c) => {
@@ -183,6 +186,36 @@ for (const [action, run] of Object.entries(dealerActions)) {
   });
 }
 
+supplierRoutes.get("/applications", async (c) => c.json(successResponse(await service.listApplications(c.get("catalogs")))));
+
+supplierRoutes.post("/applications/:id/approve", async (c) => {
+  const {catalogs} = z.object({catalogs: catalogRulesSchema}).parse(await c.req.json());
+  await service.approveApplication(c.get("catalogs"), c.req.param("id"), pickCatalogRules(c, catalogs));
+  return c.json(successResponse({}));
+});
+
+supplierRoutes.post("/applications/:id/reject", async (c) => {
+  await service.rejectApplication(c.get("catalogs"), c.req.param("id"));
+  return c.json(successResponse({}));
+});
+
+/** Perdecinin tedarikçilere başvuruları (firma yöneticisi) */
+export const supplierApplicationRoutes = new Hono<SupplierEnv>();
+
+supplierApplicationRoutes.use("*", authMiddleware);
+
+supplierApplicationRoutes.get("/", async (c) => c.json(successResponse(toResponse(await service.listMyApplications(c.get("user"))))));
+
+supplierApplicationRoutes.post("/", async (c) => {
+  const input = z.object({phone: phoneNumberSchema, sameName: sameNameSchema}).parse(await c.req.json());
+  return c.json(successResponse(toResponse(await service.applyToSupplier(c.get("user"), input))), 201);
+});
+
+supplierApplicationRoutes.post("/:id/cancel", async (c) => {
+  await service.cancelApplication(c.get("user"), c.req.param("id"));
+  return c.json(successResponse({}));
+});
+
 /** Perdecinin aldığı tedarikçi davetleri. Firması olmayan kullanıcı da görür, kabul edemez. */
 export const supplierInviteRoutes = new Hono<SupplierEnv>();
 
@@ -191,7 +224,7 @@ supplierInviteRoutes.use("*", authMiddleware);
 supplierInviteRoutes.get("/", async (c) => c.json(successResponse(await service.listInvites(c.get("user")))));
 
 supplierInviteRoutes.post("/:id/accept", async (c) => {
-  const {sameName} = z.object({sameName: z.enum(["merge", "separate"]).optional()}).parse(await c.req.json().catch(() => ({})));
+  const {sameName} = z.object({sameName: sameNameSchema}).parse(await c.req.json().catch(() => ({})));
   return c.json(successResponse(await service.acceptInvite(c.get("user"), c.req.param("id"), sameName)));
 });
 

@@ -70,6 +70,32 @@ class MemoryLinks {
   }
 }
 
+class MemoryApplications {
+  rows: any[] = [];
+  async create(row: any) {
+    if (this.rows.some((other) => other.openKey && other.openKey === row.openKey)) throw {code: 11000};
+    this.rows.push({...row, _id: new ObjectId()});
+    return {...this.rows.at(-1)};
+  }
+  async findById(id: string) {
+    return this.rows.find((row) => String(row._id) === id) ?? null;
+  }
+  async findPendingBySupplierPhone(phone: string) {
+    return this.rows.filter((row) => row.supplierPhone === phone && row.status === "pending");
+  }
+  async findByDealer(companyId: string) {
+    return this.rows.filter((row) => row.dealerCompanyId === companyId).toReversed();
+  }
+  async close(id: ObjectId, status: string) {
+    const row = this.rows.find((item) => item._id.equals(id));
+    if (row?.status !== "pending") return false;
+    // Mongo, Timestamp'i sınıf örneği olarak değil düz nesne olarak döner
+    const {seconds, nanoseconds} = Timestamp.now();
+    Object.assign(row, {status, updatedAt: {_seconds: seconds, _nanoseconds: nanoseconds}, openKey: undefined});
+    return true;
+  }
+}
+
 /** `companyId` başına ayrı koleksiyon; companyId yoksa master */
 class MemoryTenants<T extends {_id?: ObjectId}> {
   data = new Map<string, T[]>();
@@ -98,6 +124,7 @@ const homeless = user("h", undefined, "+905320000005", "user");
 
 describe("SupplierService", () => {
   let links: MemoryLinks;
+  let applications: MemoryApplications;
   let vendors: MemoryTenants<any>;
   let products: MemoryTenants<any>;
   let companies: Map<string, any>;
@@ -108,12 +135,13 @@ describe("SupplierService", () => {
   beforeEach(async () => {
     for (const level of ["info", "warn", "error"] as const) spyOn(logger, level).mockImplementation(() => {});
     links = new MemoryLinks();
+    applications = new MemoryApplications();
     vendors = new MemoryTenants();
     products = new MemoryTenants();
     bumps = [];
     failingCompany = null;
     companies = new Map([
-      [supplierId, {_id: new ObjectId(supplierId), name: "Örnek Kumaş"}],
+      [supplierId, {_id: new ObjectId(supplierId), name: "Örnek Kumaş", creatorUserId: seller._id}],
       [dealerA, {_id: new ObjectId(dealerA), name: "Ay Perde"}],
       [dealerB, {_id: new ObjectId(dealerB), name: "Gün Perde"}],
     ]);
@@ -165,12 +193,13 @@ describe("SupplierService", () => {
       bumpCatalogVersion: async (id: string) => void bumps.push(id),
     };
     const userRepo = {
+      findById: async (id: string) => users.find((u) => u._id === id) ?? null,
       findByPhoneNumber: async (phone: string) => users.find((u) => u.phoneNumber === phone) ?? null,
       findByCompanyId: async (id: string) => users.filter((u) => u.companyId === id),
     };
     const sync = new SupplierSyncService(links as any, vendorRepo as any, productRepo as any, companyRepo as any, [1, 1]);
     const photos = {listByProduct: async () => photoIds};
-    service = new SupplierService(links as any, vendorRepo as any, productRepo as any, companyRepo as any, userRepo as any, {deleteByVendorId: async () => 0} as any, sync, photos as any);
+    service = new SupplierService(links as any, vendorRepo as any, productRepo as any, companyRepo as any, userRepo as any, {deleteByVendorId: async () => 0} as any, sync, photos as any, applications as any);
     photoIds.clear();
     await service.setSupplier(supplierId, true);
   });
@@ -727,6 +756,123 @@ describe("SupplierService", () => {
       await service.setSupplier(supplierId, true);
       await settled();
       expect(vendors.in(supplierId).map((v) => v.supplierLink)).toEqual(["own", "own"]);
+    });
+  });
+
+  describe("dealer applications", () => {
+    const apply = (dealer = adminA, sameName?: "merge" | "separate", phone = seller.phoneNumber) => service.applyToSupplier(dealer, {phone, sameName});
+    const approve = async (id: string, rule: PriceRule = none) => {
+      await service.approveApplication(await catalogs(), id, [{vendor: await catalog(), rule}]);
+      await settled();
+    };
+    const statuses = async (dealer = adminA) => (await service.listMyApplications(dealer)).map((a) => a.status);
+
+    it("answers the same whether or not the number belongs to a supplier", async () => {
+      const real = await apply();
+      const unknown = await apply(adminA, undefined, "0532 000 00 99");
+      const dealer = await apply(adminA, undefined, adminB.phoneNumber);
+      for (const other of [unknown, dealer]) expect({...other, _id: "", phone: "", createdAt: 0}).toEqual({...real, _id: "", phone: "", createdAt: 0} as any);
+      expect(await statuses()).toEqual(["pending", "pending", "pending"]);
+      expect(await service.listApplications(await catalogs())).toEqual([{_id: real._id, companyName: "Ay Perde", phone: adminA.phoneNumber, links: []}]);
+    });
+
+    it("connects with the chosen rule, without a dealer answer", async () => {
+      await addTul();
+      const {_id} = await apply();
+      expect(vendors.in(dealerA)).toEqual([]);
+      await approve(_id, plusTwo);
+      expect(pricesIn(dealerA)).toEqual([12]);
+      expect(await statuses()).toEqual(["approved"]);
+      expect(await service.listApplications(await catalogs())).toEqual([]);
+      expect((await service.listDealers(await catalogs())).map((r) => [r.label, r.companyName, r.status])).toEqual([["Ay Perde", "Ay Perde", "active"]]);
+      await expect(approve(_id)).rejects.toMatchObject({code: "APPLICATION_NOT_PENDING"});
+    });
+
+    it("cancels only an own, still pending application and lets the dealer apply again", async () => {
+      const {_id} = await apply();
+      await expect(apply()).rejects.toMatchObject({code: "ALREADY_APPLIED"});
+      await expect(service.cancelApplication(adminB, _id)).rejects.toMatchObject({statusCode: 404});
+      await service.cancelApplication(adminA, _id);
+      expect(await statuses()).toEqual([]);
+      expect(await service.listApplications(await catalogs())).toEqual([]);
+      await expect(approve(_id)).rejects.toMatchObject({code: "APPLICATION_NOT_PENDING"});
+      expect(vendors.in(dealerA)).toEqual([]);
+      const again = await apply();
+      await approve(again._id);
+      await expect(service.cancelApplication(adminA, again._id)).rejects.toMatchObject({code: "APPLICATION_NOT_PENDING"});
+    });
+
+    it("shows the rejection to the dealer", async () => {
+      const {_id} = await apply();
+      await service.rejectApplication(await catalogs(), _id);
+      expect(await statuses()).toEqual(["rejected"]);
+      expect(vendors.in(dealerA)).toEqual([]);
+      applications.rows[0].updatedAt._seconds -= 31 * 24 * 60 * 60;
+      expect(await statuses()).toEqual([]);
+      await apply();
+      expect(await statuses()).toEqual(["pending"]);
+    });
+
+    it("uses the invite that is already open, even one the dealer rejected before", async () => {
+      await addTul();
+      const invited = await invite(adminA.phoneNumber);
+      await service.rejectInvite(adminA, invited._id);
+      const {_id} = await apply();
+      expect((await service.listApplications(await catalogs()))[0]!.links).toEqual([{catalogId: invited.catalogId, status: "pending", rule: none}]);
+      await approve(_id, plusTwo);
+      expect((await service.listDealers(await catalogs())).map((r) => [r._id, r.status])).toEqual([[invited._id, "active"]]);
+      expect(pricesIn(dealerA)).toEqual([12]);
+    });
+
+    it("counts as answered when the supplier answers the dealer's accepted invite", async () => {
+      await apply();
+      await connect(adminA);
+      expect(await statuses()).toEqual(["approved"]);
+      await apply(adminB);
+      const {_id} = await invite(adminB.phoneNumber);
+      await service.acceptInvite(adminB, _id);
+      await service.rejectDealer(await catalog(), _id);
+      expect(await statuses(adminB)).toEqual(["rejected"]);
+    });
+
+    it("opens only the chosen catalogs and changes nothing when a rule is too low", async () => {
+      await addTul();
+      const second = (await service.createCatalog(seller, "İkinci Katalog"))._id;
+      const {_id} = await apply();
+      const tooLow: PriceRule = {type: "amount", direction: "discount", amounts: {TRY: 10}};
+      await expect(approve(_id, tooLow)).rejects.toMatchObject({code: "RULE_PRICE_TOO_LOW"});
+      expect(await statuses()).toEqual(["pending"]);
+      await approve(_id);
+      expect(vendors.in(dealerA).map((v) => v.name)).toEqual(["Örnek Kumaş"]);
+      expect(links.rows.some((l) => l.vendorId === second && !l.own)).toBe(false);
+    });
+
+    it("merges with the same named record only when the dealer asked for it", async () => {
+      await addTul();
+      for (const id of [dealerA, dealerB]) vendors.in(id).push({_id: new ObjectId(), name: "Örnek Kumaş"});
+      await approve((await apply(adminA, "merge"))._id);
+      await approve((await apply(adminB))._id);
+      expect(vendors.in(dealerA).map((v) => v.name)).toEqual(["Örnek Kumaş"]);
+      expect(vendors.in(dealerB).map((v) => v.name)).toEqual(["Örnek Kumaş", "Örnek Kumaş (bağlı)"]);
+    });
+
+    it("needs a company admin, and refuses the own company and the demo company", async () => {
+      await expect(apply(workerA)).rejects.toMatchObject({code: "ADMIN_ONLY"});
+      await expect(apply(homeless)).rejects.toMatchObject({code: "COMPANY_REQUIRED"});
+      await expect(apply(seller)).rejects.toMatchObject({code: "OWN_COMPANY"});
+      companies.get(dealerA).isDemo = true;
+      await expect(apply()).rejects.toMatchObject({code: "DEMO_COMPANY"});
+    });
+
+    it("hides applications from other suppliers and drops those of a deleted dealer", async () => {
+      const {_id} = await apply();
+      await service.setSupplier(dealerB, true);
+      companies.get(dealerB).creatorUserId = adminB._id;
+      const others = await service.requireCatalogs(adminB);
+      expect(await service.listApplications(others)).toEqual([]);
+      await expect(service.rejectApplication(others, _id)).rejects.toMatchObject({code: "APPLICATION_NOT_PENDING"});
+      await service.handleCompanyDeletion(dealerA);
+      expect(await service.listApplications(await catalogs())).toEqual([]);
     });
   });
 });
