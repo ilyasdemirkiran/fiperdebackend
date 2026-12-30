@@ -657,8 +657,8 @@ describe("CompanyService Unit Tests", () => {
       expect(mockSetSupplier).not.toHaveBeenCalled();
 
       mockSetSupplier.mockResolvedValue({ ...newCompany, isSupplier: true, catalogOnly: true });
-      expect((await companyService.createCompany("user-1", "Kumaş", true)).catalogOnly).toBe(true);
-      expect(mockSetSupplier).toHaveBeenCalledWith(newCompany._id.toHexString(), true, true);
+      expect((await companyService.createCompany("user-1", "Kumaş", true, "Rens")).catalogOnly).toBe(true);
+      expect(mockSetSupplier).toHaveBeenCalledWith(newCompany._id.toHexString(), true, true, "Rens");
     });
 
     it("still creates the company when the catalog cannot be opened", async () => {

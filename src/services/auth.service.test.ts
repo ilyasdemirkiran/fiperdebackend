@@ -91,7 +91,7 @@ describe("AuthService", () => {
       expect(hash).not.toBe("secret1");
       expect(await Bun.password.verify("secret1", hash as string)).toBe(true);
 
-      expect(createCompany).toHaveBeenCalledWith(created._id, "Perde Ltd", undefined);
+      expect(createCompany).toHaveBeenCalledWith(created._id, "Perde Ltd", undefined, undefined);
       expect(result.user.hasPassword).toBe(true);
       const payload = await verifyAuthToken(result.token);
       expect(payload.sub).toBe(created._id);
@@ -102,9 +102,9 @@ describe("AuthService", () => {
       const createCompany = spyOn(CompanyService.prototype, "createCompany").mockResolvedValue({} as any);
       spies.push(createCompany);
       await service.register({
-        phoneNumber: "5551112233", name: "Ali", surname: "Veli", password: "secret1", companyName: "Kumaş", isSupplier: true,
+        phoneNumber: "5551112233", name: "Ali", surname: "Veli", password: "secret1", companyName: "Kumaş", isSupplier: true, catalogName: "Rens",
       });
-      expect(createCompany).toHaveBeenCalledWith(expect.any(String), "Kumaş", true);
+      expect(createCompany).toHaveBeenCalledWith(expect.any(String), "Kumaş", true, "Rens");
     });
 
     it("rejects an already registered phone number", async () => {

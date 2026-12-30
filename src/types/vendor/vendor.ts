@@ -47,6 +47,12 @@ export const vendorSchema = vendorBaseSchema.superRefine((data, ctx) => {
 
 export type Vendor = z.infer<typeof vendorSchema>;
 
+/** Tedarikçinin perdecilere görünen adı; boşsa gönderilmemiş sayılır ve firma adı kullanılır */
+export const catalogNameInputSchema = z.preprocess(
+  (value) => (typeof value === "string" && !value.trim() ? undefined : value),
+  z.string().trim().min(2).max(100).optional()
+);
+
 /** Bilgilerini ve fiyatlarını tedarikçi firmanın güncellediği kopya: firma ortak alanları değiştiremez */
 export const isSupplierManaged = (vendor: Pick<Vendor, "supplierLink"> | null | undefined): boolean =>
   vendor?.supplierLink === "active" || vendor?.supplierLink === "own";

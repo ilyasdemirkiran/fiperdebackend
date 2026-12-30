@@ -5,6 +5,7 @@ import {authMiddleware} from "@/middleware/auth";
 import {successResponse} from "@/utils/response";
 import {z} from "zod";
 import {companyNameInputSchema} from "@/types/company/company";
+import {catalogNameInputSchema} from "@/types/vendor/vendor";
 import {phoneNumberSchema} from "@/types/phone_number";
 import {vatRateSchema} from "@/types/vat_rate";
 import {type Env} from "@/types/hono";
@@ -45,14 +46,15 @@ companyRoutes.use("*", authMiddleware);
 const createCompanySchema = z.object({
   name: companyNameInputSchema,
   isSupplier: z.boolean().optional(),
+  catalogName: catalogNameInputSchema,
 });
 
 companyRoutes.post("/", async (c) => {
   const user = c.get("user");
   const body = await c.req.json();
-  const {name, isSupplier} = createCompanySchema.parse(body);
+  const {name, isSupplier, catalogName} = createCompanySchema.parse(body);
 
-  const company = await companyService.createCompany(user._id!, name, isSupplier);
+  const company = await companyService.createCompany(user._id!, name, isSupplier, catalogName);
 
   return c.json(successResponse(company), 201);
 });

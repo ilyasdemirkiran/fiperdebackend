@@ -80,13 +80,16 @@ export class SupplierService {
 
   // ========== TEDARİKÇİLİK (yönetim paneli) ==========
 
-  /** `catalogOnly` gönderilmezse görünüm değişmez; tedarikçilik kapanınca kalkar */
-  async setSupplier(companyId: string, isSupplier: boolean, catalogOnly?: boolean): Promise<Company> {
+  /**
+   * `catalogOnly` gönderilmezse görünüm değişmez; tedarikçilik kapanınca kalkar.
+   * `catalogName` perdecilerin gördüğü addır; gönderilmezse yeni katalog firma adını alır, var olanın adı değişmez.
+   */
+  async setSupplier(companyId: string, isSupplier: boolean, catalogOnly?: boolean, catalogName?: string): Promise<Company> {
     const company = await this.companies.findById(companyId);
     if (!company) throw new AppError(404, "Company not found", "COMPANY_NOT_FOUND");
     if (isSupplier && company.isDemo) throw new AppError(400, "Demo company cannot be a supplier", "DEMO_COMPANY");
 
-    if (isSupplier) await this.openCatalog(companyId, company.name);
+    if (isSupplier) await this.openCatalog(companyId, company.name, catalogName);
     const updated = await this.companies.update(
       companyId,
       {isSupplier, ...(isSupplier && catalogOnly !== undefined && {catalogOnly})},
@@ -100,11 +103,17 @@ export class SupplierService {
   }
 
   /** Katalog bir kez açılır; tedarikçinin kendi firması da liste fiyatlı bir kopya alır (kendi teklifleri için) */
-  private async openCatalog(companyId: string, name: string): Promise<void> {
+  private async openCatalog(companyId: string, companyName: string, catalogName?: string): Promise<void> {
+    const existing = await this.vendors.findByOwnerCompanyId(companyId);
+    const name = catalogName ?? existing?.name ?? companyName;
     const vendor =
-      (await this.vendors.findByOwnerCompanyId(companyId)) ??
+      existing ??
       (await this.vendors.create({name, ownerCompanyId: companyId, copiedToCompanyIds: [], createdAt: Timestamp.now()}));
     const vendorId = vendor._id!.toString();
+    if (vendor.name !== name) {
+      await this.vendors.setFields(vendorId, {name}, []);
+      await this.sync.requestVendorSync(vendorId);
+    }
     try {
       const own = await this.links.create({
         vendorId,

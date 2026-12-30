@@ -78,8 +78,8 @@ export class ManagementService {
   }
 
   /** Firmayı tedarikçi yapar ya da tedarikçiliği kapatır (bütün bağlantılar biter) */
-  async setCompanySupplierStatus(companyId: string, isSupplier: boolean, catalogOnly?: boolean): Promise<Company> {
-    return await this.supplierService.setSupplier(companyId, isSupplier, catalogOnly);
+  async setCompanySupplierStatus(companyId: string, isSupplier: boolean, catalogOnly?: boolean, catalogName?: string): Promise<Company> {
+    return await this.supplierService.setSupplier(companyId, isSupplier, catalogOnly, catalogName);
   }
 
   async listCompaniesWithUsers(): Promise<CompanyWithUsers[]> {

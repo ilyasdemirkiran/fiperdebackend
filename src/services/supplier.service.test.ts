@@ -205,6 +205,28 @@ describe("SupplierService", () => {
     expect(await service.listDealers(await catalog())).toEqual([]);
   });
 
+  it("shows dealers the catalog name instead of the company name", async () => {
+    await service.setSupplier(dealerB, true, false, "Rens");
+    await settled();
+    expect(companies.get(dealerB).name).toBe("Gün Perde");
+    expect(vendors.in(dealerB)[0].name).toBe("Rens");
+    const rens = await service.requireCatalog(adminB);
+    await service.inviteDealer(rens, {phone: adminA.phoneNumber, label: "Ay", rule: none});
+    const invites = await service.listInvites(adminA);
+    expect(invites[0]!.supplierName).toBe("Rens");
+    expect(JSON.stringify(invites)).not.toContain("Gün Perde");
+  });
+
+  it("renames the old catalog when supplier is turned on again with a name, and keeps the name without one", async () => {
+    await service.setSupplier(supplierId, false);
+    await service.setSupplier(supplierId, true, true, "Rens");
+    await settled();
+    expect(vendors.in()).toHaveLength(1);
+    expect(vendors.in(supplierId).map((v) => [v.name, v.supplierLink])).toEqual([["Rens", "own"]]);
+    await service.setSupplier(supplierId, true, false);
+    expect((await catalog()).name).toBe("Rens");
+  });
+
   it("opens a scanned catalog product only for the supplier's own admin", async () => {
     await addTul();
     const productId = String(products.in()[0]._id);

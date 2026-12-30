@@ -13,7 +13,7 @@ import {managementAuthMiddleware} from "@/middleware/management-auth";
 import {localDateRegex} from "@/types/schedule/schedule";
 import {presenceService} from "@/services/presence.service";
 import {fileResponseHeaders} from "@/utils/file-response";
-import {vendorInputSchema} from "@/types/vendor/vendor";
+import {catalogNameInputSchema, vendorInputSchema} from "@/types/vendor/vendor";
 
 export const managementRoutes = new Hono<Env>();
 const authService = new AuthService();
@@ -171,8 +171,10 @@ managementRoutes.put("/companies/:id/demo", async (c) => {
 
 // PUT /management/companies/:id/supplier - Make the company a supplier or end it (sudo only)
 managementRoutes.put("/companies/:id/supplier", async (c) => {
-  const {isSupplier, catalogOnly} = z.object({isSupplier: z.boolean(), catalogOnly: z.boolean().optional()}).parse(await c.req.json());
-  const company = await getManagementService().setCompanySupplierStatus(c.req.param("id"), isSupplier, catalogOnly);
+  const {isSupplier, catalogOnly, catalogName} = z
+    .object({isSupplier: z.boolean(), catalogOnly: z.boolean().optional(), catalogName: catalogNameInputSchema})
+    .parse(await c.req.json());
+  const company = await getManagementService().setCompanySupplierStatus(c.req.param("id"), isSupplier, catalogOnly, catalogName);
   return c.json(successResponse(toResponse(company)));
 });
 

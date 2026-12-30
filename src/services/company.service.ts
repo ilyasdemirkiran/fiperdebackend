@@ -36,8 +36,8 @@ export class CompanyService {
     this.supplierService = supplierService ?? new SupplierService();
   }
 
-  /** `isSupplier`: kurarken "Tedarikçiyim" seçildi; firma "Sadece katalog" görünümünde tedarikçi olur */
-  async createCompany(userId: string, name: string, isSupplier = false): Promise<Company> {
+  /** `isSupplier`: kurarken "Tedarikçiyim" seçildi; firma "Sadece katalog" görünümünde tedarikçi olur; perdeciler `catalogName`'i görür */
+  async createCompany(userId: string, name: string, isSupplier = false, catalogName?: string): Promise<Company> {
     const user = await this.userRepo.findById(userId);
     if (!user) {
       throw new AppError(404, "User not found");
@@ -88,7 +88,7 @@ export class CompanyService {
 
     // Örnek kayıtlar kopyalandıktan sonra: katalog firmanın veritabanına da yazılır
     try {
-      return await this.supplierService.setSupplier(companyIdStr, true, true);
+      return await this.supplierService.setSupplier(companyIdStr, true, true, catalogName);
     } catch (err) {
       // Firma kuruldu, kayıt yarıda kalmasın; tedarikçilik panelden açılabilir
       logger.error("Failed to open the catalog of a new supplier company", err, { companyId: companyIdStr });

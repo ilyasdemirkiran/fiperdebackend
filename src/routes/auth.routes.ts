@@ -4,6 +4,7 @@ import {successResponse} from "@/utils/response";
 import {z} from "zod";
 import type {Env} from "@/types/hono";
 import {companyNameInputSchema} from "@/types/company/company";
+import {catalogNameInputSchema} from "@/types/vendor/vendor";
 import {authMiddleware} from "@/middleware/auth";
 import {clientIp} from "@/middleware/security";
 import {PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH} from "@/utils/password";
@@ -33,6 +34,8 @@ const registerSchema = z.object({
   companyName: z.preprocess((v) => (typeof v === "string" && !v.trim() ? undefined : v), companyNameInputSchema.optional()),
   // "Tedarikçiyim": yalnızca firma da kurulurken geçerlidir
   isSupplier: z.boolean().optional(),
+  // Perdecilerin gördüğü ad; yalnızca `isSupplier` ile geçerlidir
+  catalogName: catalogNameInputSchema,
 });
 
 // POST /api/auth/register → { token, user }
