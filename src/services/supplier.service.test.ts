@@ -619,6 +619,29 @@ describe("SupplierService", () => {
       expect((await service.listInvites(adminA)).map((i) => i.supplierName)).toEqual(["Dördüncü Katalog"]);
     });
 
+    it("changes later which catalogs a connected dealer sees", async () => {
+      await addTul();
+      const second = await addCatalog("İkinci Katalog");
+      const third = await addCatalog("Üçüncü Katalog");
+      await inviteTo(adminA, {vendor: await catalog(), rule: none}, {vendor: second, rule: none});
+      for (const {_id} of await service.listInvites(adminA)) await service.acceptInvite(adminA, _id);
+      const [row] = await service.listDealers(await catalogs());
+      await service.approveDealer(await catalogs(), row!._id, [{vendor: await catalog(), rule: none}, {vendor: second, rule: none}]);
+      await settled();
+
+      await service.setDealerCatalogs(await catalogs(), row!._id, [{vendor: second, rule: plusTwo}, {vendor: third, rule: none}]);
+      await settled();
+      expect(await rowsOf()).toEqual([["Örnek Kumaş", "ended"], ["İkinci Katalog", "active"], ["Üçüncü Katalog", "pending"]]);
+      expect(vendors.in(dealerA).map((v) => [v.name, v.supplierLink])).toEqual([["Örnek Kumaş", "ended"], ["İkinci Katalog", "active"]]);
+      expect(pricesIn(dealerA).sort()).toEqual([10, 22]);
+
+      // Kapatılan katalog aynı (bitmiş) satırdan yeniden açılabilir, perdeci onaysız bağlanır
+      await service.setDealerCatalogs(await catalogs(), row!._id, [{vendor: await catalog(), rule: none}, {vendor: second, rule: plusTwo}]);
+      expect((await service.listInvites(adminA)).map((i) => i.supplierName)).toEqual(["Örnek Kumaş"]);
+      expect(await service.acceptInvite(adminA, (await service.listInvites(adminA))[0]!._id)).toEqual({connected: true});
+      expect(await rowsOf()).toEqual([["Örnek Kumaş", "active"], ["İkinci Katalog", "active"]]);
+    });
+
     it("approves only the tapped catalog when an older app sends no choice", async () => {
       const second = await addCatalog("İkinci Katalog");
       await inviteTo(adminA, {vendor: await catalog(), rule: none}, {vendor: second, rule: none});

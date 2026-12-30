@@ -162,6 +162,13 @@ supplierRoutes.post("/dealers/:id/approve", async (c) => {
   return c.json(successResponse({}));
 });
 
+/** Perdecinin gördüğü katalogları sonradan değiştirir; listede olmayan katalog kapanır */
+supplierRoutes.put("/dealers/:id/catalogs", async (c) => {
+  const {catalogs} = z.object({catalogs: catalogRulesSchema}).parse(await c.req.json());
+  await service.setDealerCatalogs(c.get("catalogs"), c.req.param("id"), pickCatalogRules(c, catalogs));
+  return c.json(successResponse({}));
+});
+
 const dealerActions = {
   reject: (vendor: Vendor, id: string) => service.rejectDealer(vendor, id),
   cancel: (vendor: Vendor, id: string) => service.cancelInvite(vendor, id),

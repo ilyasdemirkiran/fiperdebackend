@@ -1,3 +1,4 @@
+import {isDeepStrictEqual} from "node:util";
 import {Timestamp} from "firebase-admin/firestore";
 import {ObjectId} from "mongodb";
 import {AppError} from "@/middleware/error-handler";
@@ -480,7 +481,7 @@ export class SupplierService {
    * Perdeciyi bir ya da birden çok kataloğa davet eder; her katalog ayrı davettir, perdeci aynı firmanın olduğunu görmez.
    * Yanıt, numara kayıtlı olsa da olmasa da aynıdır: Fi-Perde kullandığı tedarikçiye belli edilmez.
    */
-  async inviteDealer(input: {phone: string; label: string; catalogs: {vendor: Vendor; rule: PriceRule}[]}): Promise<DealerRow> {
+  async inviteDealer(input: {phone: string; label: string; catalogs: CatalogRule[]}): Promise<DealerRow> {
     const phone = normalizePhoneNumber(input.phone);
     if (!phone) throw new AppError(400, "Invalid phone number", "INVALID_PHONE_NUMBER");
     const user = await this.users.findByPhoneNumber(phone);
@@ -533,37 +534,44 @@ export class SupplierService {
   }
 
   /**
-   * Tedarikçi onaylarken perdecinin göreceği katalogları seçer (`selection`, her biri kendi farkıyla). Seçim kesindir:
-   * seçilmeyen katalogda bekleyen kabul reddedilir, yanıtlanmamış davet iptal olur (yoksa bağlı perdeci onu onaysız
-   * alırdı). Perdecinin hiç davet edilmediği katalog seçilirse davet gider.
+   * Onay. Tedarikçi perdecinin göreceği katalogları da seçer (`selection`, bkz. `setDealerCatalogs`).
    * Seçim göndermeyen eski uygulama yalnızca bastığı bağlantıyı onaylar.
    */
-  async approveDealer(catalogs: Vendor[], linkId: string, selection?: {vendor: Vendor; rule: PriceRule}[]): Promise<void> {
+  async approveDealer(catalogs: Vendor[], linkId: string, selection?: CatalogRule[]): Promise<void> {
+    if (selection) return await this.setDealerCatalogs(catalogs, linkId, selection, true);
     const link = await this.findOwnLink(await this.catalogOfLink(catalogs, linkId), linkId);
-    if (!selection) {
-      if (!(await this.links.changeStatus(link._id, "awaiting_approval", "active"))) throw inviteClosed();
-      await this.sync.requestLinkSync(link);
-      return;
-    }
+    if (!(await this.links.changeStatus(link._id, "awaiting_approval", "active"))) throw inviteClosed();
+    await this.sync.requestLinkSync(link);
+  }
 
-    await runExclusive(`approve:${link.supplierCompanyId}`, async () => {
+  /**
+   * Perdecinin göreceği katalogları belirler, her biri kendi farkıyla. Seçim kesindir: seçilmeyen katalogda bağlantı
+   * biter, bekleyen kabul reddedilir, yanıtlanmamış davet iptal olur (yoksa bağlı perdeci onu onaysız alırdı).
+   * Seçilende bekleyen kabul onaylanır, bağlantı yoksa davet gider.
+   */
+  async setDealerCatalogs(catalogs: Vendor[], linkId: string, selection: CatalogRule[], isApproval = false): Promise<void> {
+    const link = await this.findOwnLink(await this.catalogOfLink(catalogs, linkId), linkId);
+    await runExclusive(`dealer-catalogs:${link.supplierCompanyId}`, async () => {
       for (const {vendor, rule} of selection) await this.assertRuleKeepsPricesPositive(vendor, rule);
       const rules = new Map(selection.map(({vendor, rule}) => [String(vendor._id), rule]));
       const open = (await Promise.all(catalogs.map((vendor) => this.dealerLinks(vendor, OPEN_LINK_STATUSES))))
         .flat()
         .filter((other) => isSameDealer(other, link));
-      if (!open.some((other) => other._id.equals(link._id) && other.status === "awaiting_approval")) throw inviteClosed();
+      // Perdeci bu arada vazgeçtiyse onaylanacak bir şey yoktur
+      if (isApproval && !open.some((other) => other._id.equals(link._id) && other.status === "awaiting_approval")) throw inviteClosed();
 
-      for (const item of open.filter((other) => other.status !== "active")) {
+      for (const item of open) {
         const rule = rules.get(item.vendorId);
         if (!rule) {
-          await this.links.changeStatus(item._id, item.status, item.status === "pending" ? "cancelled" : "rejected");
+          await this.closeLink(item);
           continue;
         }
-        await this.links.setRule(item._id, rule);
-        if (item.status !== "awaiting_approval") continue;
-        if (!(await this.links.changeStatus(item._id, "awaiting_approval", "active"))) throw inviteClosed();
-        await this.sync.requestLinkSync(item);
+        const isRuleChanged = !isDeepStrictEqual(item.rule, rule);
+        const isAwaiting = item.status === "awaiting_approval";
+        const needsSync = isAwaiting || (item.status === "active" && isRuleChanged);
+        if (isRuleChanged) await this.links.setRule(item._id, rule);
+        if (isAwaiting && !(await this.links.changeStatus(item._id, "awaiting_approval", "active"))) throw inviteClosed();
+        if (needsSync) await this.sync.requestLinkSync(item);
       }
 
       const uninvited = selection.filter(({vendor}) => !open.some((other) => other.vendorId === String(vendor._id)));
@@ -736,6 +744,9 @@ const toCatalogProduct = ({_id, name, code, price, currency, description, catego
   description,
   categoryId,
 });
+
+/** Perdeciye açılacak katalog ve fiyat farkı */
+type CatalogRule = {vendor: Vendor; rule: PriceRule};
 
 /** Aynı numara ya da kabul etmiş aynı firma */
 const isSameDealer = (a: SupplierLink, b: SupplierLink): boolean =>
