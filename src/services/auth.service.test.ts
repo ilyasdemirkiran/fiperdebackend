@@ -13,6 +13,8 @@ import {logger} from "@/utils/logger";
 import {verifyAuthToken} from "@/utils/jwt";
 import {hashSecret} from "@/utils/password";
 
+const IP = "188.119.44.246";
+
 const makeUser = (over: Partial<FIUser> = {}): FIUser => ({
   _id: "user-1",
   phoneNumber: "+905551112233",
@@ -166,7 +168,7 @@ describe("AuthService", () => {
     });
 
     it("issues a JWT carrying the current token version", async () => {
-      const result = await service.login("05551112233", "secret1");
+      const result = await service.login("05551112233", "secret1", IP);
       expect(userRepo.findAllByPhoneNumber).toHaveBeenCalledWith("+905551112233");
       const payload = await verifyAuthToken(result.token);
       expect(payload).toMatchObject({sub: user._id, tv: 3});
@@ -174,31 +176,40 @@ describe("AuthService", () => {
     });
 
     it("rejects a wrong password", async () => {
-      expect(service.login("5551112233", "nope")).rejects.toMatchObject({statusCode: 401, code: "INVALID_CREDENTIALS"});
+      expect(service.login("5551112233", "nope", IP)).rejects.toMatchObject({statusCode: 401, code: "INVALID_CREDENTIALS"});
     });
 
     it("rejects an unknown phone with the same error", async () => {
       userRepo.findAllByPhoneNumber!.mockResolvedValue([]);
       credRepo.findByIds!.mockResolvedValue([]);
-      expect(service.login("5559998877", "secret1")).rejects.toMatchObject({code: "INVALID_CREDENTIALS"});
+      expect(service.login("5559998877", "secret1", IP)).rejects.toMatchObject({code: "INVALID_CREDENTIALS"});
     });
 
     it("tells a legacy (Firebase) user without password to get a code", async () => {
       credRepo.findByIds!.mockResolvedValue([]);
-      expect(service.login("5551112233", "whatever")).rejects.toMatchObject({statusCode: 403, code: "PASSWORD_NOT_SET"});
+      expect(service.login("5551112233", "whatever", IP)).rejects.toMatchObject({statusCode: 403, code: "PASSWORD_NOT_SET"});
     });
 
     it("throttles after repeated failures", async () => {
       for (let i = 0; i < 10; i++) {
-        await service.login("5551112233", "bad").catch(() => {});
+        await service.login("5551112233", "bad", IP).catch(() => {});
       }
-      expect(service.login("5551112233", "secret1")).rejects.toMatchObject({statusCode: 429});
+      expect(service.login("5551112233", "secret1", IP)).rejects.toMatchObject({statusCode: 429});
+    });
+
+    it("lets the owner in while another network is locked out", async () => {
+      for (let i = 0; i < 12; i++) {
+        await service.login("5551112233", "bad", "66.249.88.160").catch(() => {});
+      }
+      expect(service.login("5551112233", "secret1", "66.249.88.161")).rejects.toMatchObject({code: "TOO_MANY_ATTEMPTS"});
+      const result = await service.login("5551112233", "secret1", IP);
+      expect(result.user._id).toBe(user._id);
     });
 
     it("picks the account that has a password when an old duplicate exists", async () => {
       const dup = makeUser({_id: "old-dup"});
       userRepo.findAllByPhoneNumber!.mockResolvedValue([dup, user]);
-      const result = await service.login("5551112233", "secret1");
+      const result = await service.login("5551112233", "secret1", IP);
       expect(result.user._id).toBe(user._id);
     });
   });

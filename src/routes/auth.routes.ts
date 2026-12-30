@@ -5,6 +5,7 @@ import {z} from "zod";
 import type {Env} from "@/types/hono";
 import {companyNameInputSchema} from "@/types/company/company";
 import {authMiddleware} from "@/middleware/auth";
+import {clientIp} from "@/middleware/security";
 import {PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH} from "@/utils/password";
 
 export const authRoutes = new Hono<Env>();
@@ -48,7 +49,7 @@ const loginSchema = z.object({
 // POST /api/auth/login → { token, user }
 authRoutes.post("/login", async (c) => {
   const {phoneNumber, password} = loginSchema.parse(await c.req.json());
-  return c.json(successResponse(await authService.login(phoneNumber, password)));
+  return c.json(successResponse(await authService.login(phoneNumber, password, clientIp(c))));
 });
 
 // POST /api/auth/legacy/exchange — cihazda kalan eski Firebase oturumunu JWT'ye çevirir

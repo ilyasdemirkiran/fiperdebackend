@@ -10,6 +10,7 @@ import type {UserCredentials} from "@/types/user/user_credentials";
 import {normalizePhoneNumber} from "@/types/phone_number";
 import {signAuthToken} from "@/utils/jwt";
 import {generateNumericCode, hashSecret, verifySecret} from "@/utils/password";
+import {LoginThrottle} from "@/utils/login-throttle";
 import {logger} from "@/utils/logger";
 
 export type MeUser = FIUser & { hasPassword: boolean };
@@ -18,37 +19,11 @@ export type AuthResult = { token: string; user: MeUser };
 export const RESET_CODE_TTL_MS = 72 * 60 * 60 * 1000;
 export const RESET_CODE_MAX_ATTEMPTS = 5;
 
-const LOGIN_MAX_FAILS = 10;
-const LOGIN_WINDOW_MS = 15 * 60 * 1000;
-
-/** Telefon numarası başına başarısız giriş sayacı (tek süreç; kaba kuvvete karşı). */
-const loginFailures = new Map<string, { count: number; firstAt: number }>();
-
-function assertNotThrottled(phone: string) {
-  const entry = loginFailures.get(phone);
-  if (!entry) {
-    return;
-  }
-  if (Date.now() - entry.firstAt > LOGIN_WINDOW_MS) {
-    loginFailures.delete(phone);
-    return;
-  }
-  if (entry.count >= LOGIN_MAX_FAILS) {
-    throw new AppError(429, "Çok fazla hatalı deneme, lütfen daha sonra tekrar deneyin", "TOO_MANY_ATTEMPTS");
-  }
-}
-
-function recordLoginFailure(phone: string) {
-  const entry = loginFailures.get(phone);
-  if (!entry || Date.now() - entry.firstAt > LOGIN_WINDOW_MS) {
-    loginFailures.set(phone, {count: 1, firstAt: Date.now()});
-  } else {
-    entry.count++;
-  }
-}
+const loginThrottle = new LoginThrottle();
+setInterval(() => loginThrottle.sweep(), 5 * 60 * 1000).unref();
 
 export function resetLoginThrottle() {
-  loginFailures.clear();
+  loginThrottle.clear();
 }
 
 function requirePhone(phone: string): string {
@@ -154,9 +129,11 @@ export class AuthService {
     return this.issue(user, credentials);
   }
 
-  async login(phone: string, password: string): Promise<AuthResult> {
+  async login(phone: string, password: string, ip: string): Promise<AuthResult> {
     const phoneNumber = requirePhone(phone);
-    assertNotThrottled(phoneNumber);
+    if (loginThrottle.isBlocked(phoneNumber, ip)) {
+      throw new AppError(429, "Çok fazla hatalı deneme, lütfen daha sonra tekrar deneyin", "TOO_MANY_ATTEMPTS");
+    }
 
     // Eski veride aynı numarayla birden fazla kullanıcı olabilir: şifresi tutanı al.
     const users = await this.userRepo.findAllByPhoneNumber(phoneNumber);
@@ -165,12 +142,12 @@ export class AuthService {
     for (const cred of credentials) {
       if (cred.passwordHash && (await verifySecret(password, cred.passwordHash))) {
         const user = users.find((u) => u._id === cred._id)!;
-        loginFailures.delete(phoneNumber);
+        loginThrottle.recordSuccess(phoneNumber, ip);
         return this.issue(user, cred);
       }
     }
 
-    recordLoginFailure(phoneNumber);
+    loginThrottle.recordFailure(phoneNumber, ip);
 
     const anyPassword = credentials.some((c) => !!c.passwordHash);
     if (users.length > 0 && !anyPassword) {
@@ -275,7 +252,7 @@ export class AuthService {
 
       const user = users.find((u) => u._id === cred._id)!;
       const updated = await this.credentialsRepo.setPassword(user._id, await hashSecret(data.newPassword));
-      loginFailures.delete(phoneNumber);
+      loginThrottle.resetPhone(phoneNumber);
       logger.info("Password set with reset code", {userId: user._id});
       return this.issue(user, updated);
     }
